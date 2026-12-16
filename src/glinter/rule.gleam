@@ -629,9 +629,12 @@ fn run_project_schema(
             run_module_schema_with_context(module_schema, module, source)
 
           let new_pc = to_project(final_mc, pc)
+          // Collected in reverse and put in order once, so the time grows
+          // with the number of errors, not its square.
           let tagged = list.map(errors, fn(e) { #(path, e) })
-          #(list.append(errors_so_far, tagged), new_pc)
+          #(list.append(list.reverse(tagged), errors_so_far), new_pc)
         })
+      let module_errors = list.reverse(module_errors)
 
       let final_errors = case schema.final_project_evaluation {
         None -> []

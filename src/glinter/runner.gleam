@@ -4,6 +4,7 @@ import gleam/int
 import gleam/list
 import gleam/option
 import gleam/order
+import gleam/set
 import gleam/string
 import glinter/config
 import glinter/ignore
@@ -100,14 +101,21 @@ pub fn check(
   let checked = list.filter_map(parsed, fn(result) { result })
   let project_results = check_project(checked, project_rules, policy)
 
+  // Each process gets only its own file's results: a closure over
+  // `project_results` would copy every file's results into every process.
+  let entries =
+    list.map(checked, fn(entry) {
+      let #(file, module, module_results) = entry
+      let results = case dict.get(project_results, file.path) {
+        Ok(project) -> list.append(module_results, project)
+        Error(Nil) -> module_results
+      }
+      #(file, module, results)
+    })
   let findings =
     pmap(
       func: fn(entry: #(SourceFile, glance.Module, List(LintResult))) {
-        let #(file, module, module_results) = entry
-        let results = case dict.get(project_results, file.path) {
-          Ok(project) -> list.append(module_results, project)
-          Error(Nil) -> module_results
-        }
+        let #(file, module, results) = entry
         suppression.apply(
           results: results,
           file: file.path,
@@ -118,7 +126,7 @@ pub fn check(
         )
         |> list.filter_map(fn(result) { to_finding(result, file, policy) })
       },
-      items: checked,
+      items: entries,
     )
     |> list.flatten()
 
@@ -314,15 +322,21 @@ pub fn suppress(
   config config: config.Config,
 ) -> List(LintResult) {
   let groups = group_by_file(results)
-  let paths = list.map(files, fn(file) { file.0 })
+  let paths = set.from_list(list.map(files, fn(file) { file.0 }))
   let others =
-    list.filter(results, fn(result) { !list.contains(paths, result.file) })
+    list.filter(results, fn(result) { !set.contains(paths, result.file) })
 
-  pmap(
-    func: fn(file: #(String, String, glance.Module)) {
+  // Each process gets only its own file's results, as in `check`.
+  let entries =
+    list.map(files, fn(file) {
       let #(path, source_text, module) = file
+      #(path, source_text, module, dict.get(groups, path) |> result_or_empty())
+    })
+  pmap(
+    func: fn(entry: #(String, String, glance.Module, List(LintResult))) {
+      let #(path, source_text, module, results) = entry
       suppression.apply(
-        results: dict.get(groups, path) |> result_or_empty(),
+        results: results,
         file: path,
         source_text: source_text,
         module: module,
@@ -337,7 +351,7 @@ pub fn suppress(
         }
       })
     },
-    items: files,
+    items: entries,
   )
   |> list.flatten()
   |> list.append(others)

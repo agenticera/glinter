@@ -1,3 +1,4 @@
+import gleam/dict
 import gleam/int
 import gleam/json
 import gleam/list
@@ -20,10 +21,15 @@ fn sort_results(
   results: List(LintResult),
   sources: List(#(String, String)),
 ) -> List(#(LintResult, Int)) {
+  // The first source of each file, as list.find would give.
+  let sources =
+    list.fold(list.reverse(sources), dict.new(), fn(found, entry) {
+      dict.insert(found, entry.0, entry.1)
+    })
   results
   |> list.map(fn(r) {
-    let line = case list.find(sources, fn(s) { s.0 == r.file }) {
-      Ok(#(_, source_text)) ->
+    let line = case dict.get(sources, r.file) {
+      Ok(source_text) ->
         source.byte_offset_to_line(source_text, r.location.start)
       _ -> 0
     }

@@ -331,6 +331,60 @@ pub fn project_rule_runs_across_files_test() {
   let assert True = rule.error_message(err) == "Too many imports across project"
 }
 
+// --- Test: project rule errors keep file and function order ---
+
+pub fn project_rule_errors_keep_file_and_function_order_test() {
+  let r =
+    rule.new_project(name: "every_function", initial: Nil)
+    |> rule.with_module_visitor(builder: fn(schema) {
+      schema
+      |> rule.with_simple_function_visitor(visitor: fn(definition, span) {
+        [
+          rule.error(
+            message: definition.definition.name,
+            details: "",
+            location: span,
+          ),
+        ]
+      })
+    })
+    |> rule.with_module_context(
+      from_project_to_module: fn(_pc) { Nil },
+      from_module_to_project: fn(_mc, pc) { pc },
+    )
+    |> rule.with_final_project_evaluation(evaluator: fn(_pc) {
+      [
+        #(
+          "",
+          rule.error(
+            message: "final",
+            details: "",
+            location: glance.Span(start: 0, end: 0),
+          ),
+        ),
+      ]
+    })
+    |> rule.to_project_rule()
+
+  let assert Ok(module1) = glance.module("pub fn a() { 1 }\npub fn b() { 2 }")
+  let assert Ok(module2) = glance.module("pub fn c() { 3 }\npub fn d() { 4 }")
+
+  let errors =
+    rule.run_on_project(rule: r, files: [
+      #("file1.gleam", module1, "file1.gleam"),
+      #("file2.gleam", module2, "file2.gleam"),
+    ])
+  // Files in the order given, each file's errors in the order its module
+  // visit returns them, then the final evaluation.
+  let assert [
+    #("file1.gleam", "b"),
+    #("file1.gleam", "a"),
+    #("file2.gleam", "d"),
+    #("file2.gleam", "c"),
+    #("", "final"),
+  ] = list.map(errors, fn(entry) { #(entry.0, rule.error_message(entry.1)) })
+}
+
 // --- Test: case guard expressions are visited ---
 
 pub fn case_guard_expression_is_visited_test() {
