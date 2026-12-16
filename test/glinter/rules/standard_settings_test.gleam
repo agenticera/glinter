@@ -247,3 +247,19 @@ pub fn read(path: String) -> Result(String, ConfigError) {
   let assert [7, 8] =
     lines(source, error_context_lost.named(name: "keep_cause"))
 }
+
+pub fn error_context_lost_checks_map_error_captures_test() {
+  let source =
+    "import gleam/result as res
+import gleam/result.{map_error}
+
+pub fn read(path: String) -> Result(String, ConfigError) {
+  let discard = res.map_error(_, fn(_) { InvalidConfig(path:) })
+  let also = map_error(_, fn(_) { InvalidConfig(path:) })
+  let keep = res.map_error(_, fn(cause) { Unreadable(path:, cause:) })
+  simplifile.read(path) |> discard
+}
+"
+  let assert [5, 6] =
+    lines(source, error_context_lost.named(name: "keep_cause"))
+}

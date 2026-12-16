@@ -71,16 +71,27 @@ fn check_expression(
     // upgrading Nil errors (from list.find, int.parse, etc.) into
     // domain errors. If you don't need the original error, replace_error
     // is the right choice.
-    glance.Call(
-      _,
-      glance.FieldAccess(_, glance.Variable(_, qualifier), "map_error"),
-      args,
-    ) ->
+    glance.Call(_, function, args) -> check_call(function, args, span, context)
+    // A capture such as `result.map_error(_, fn(_) { .. })` is a call too.
+    glance.FnCapture(_, _, function, before, after) ->
+      check_call(function, list.append(before, after), span, context)
+    _ -> []
+  }
+}
+
+fn check_call(
+  function: glance.Expression,
+  args: List(glance.Field(glance.Expression)),
+  span: glance.Span,
+  context: Context,
+) -> List(rule.RuleError) {
+  case function {
+    glance.FieldAccess(_, glance.Variable(_, qualifier), "map_error") ->
       case list.contains(context.qualifiers, qualifier) {
         True -> check_map_error_discard(span, args)
         False -> []
       }
-    glance.Call(_, glance.Variable(_, function), args) ->
+    glance.Variable(_, function) ->
       case list.contains(context.unqualified, function) {
         True -> check_map_error_discard(span, args)
         False -> []
