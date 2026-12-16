@@ -52,7 +52,11 @@ pub fn helper() {
 pub fn avoid_panic_named_allows_listed_functions_test() {
   let assert [Finding(rule: "X-1", line: 6, ..)] =
     check(panic_source, [
-      avoid_panic.named(name: "X-1", allowed_functions: ["main"]),
+      avoid_panic.named(
+        name: "X-1",
+        allowed_functions: ["main"],
+        allow_in_external_matches: True,
+      ),
     ])
 }
 
@@ -77,7 +81,11 @@ pub fn other() {
     Finding(rule: "X-1", line: 10, ..),
   ] =
     check(source, [
-      avoid_panic.named(name: "X-1", allowed_functions: ["main"]),
+      avoid_panic.named(
+        name: "X-1",
+        allowed_functions: ["main"],
+        allow_in_external_matches: True,
+      ),
     ])
 }
 
@@ -96,7 +104,13 @@ pub fn nolint_uses_the_caller_name_test() {
 }
 "
   let assert [] =
-    check(source, [avoid_panic.named(name: "X-1", allowed_functions: [])])
+    check(source, [
+      avoid_panic.named(
+        name: "X-1",
+        allowed_functions: [],
+        allow_in_external_matches: True,
+      ),
+    ])
 
   // The upstream name no longer matches a renamed rule.
   let source =
@@ -108,7 +122,14 @@ pub fn nolint_uses_the_caller_name_test() {
   let assert [
     Finding(rule: "nolint_unused", line: 2, ..),
     Finding(rule: "X-1", line: 3, ..),
-  ] = check(source, [avoid_panic.named(name: "X-1", allowed_functions: [])])
+  ] =
+    check(source, [
+      avoid_panic.named(
+        name: "X-1",
+        allowed_functions: [],
+        allow_in_external_matches: True,
+      ),
+    ])
 }
 
 pub fn deep_nesting_named_applies_threshold_test() {
@@ -156,10 +177,17 @@ pub fn module_complexity_named_applies_threshold_test() {
 /// caller's name and otherwise builds the same rule.
 pub fn every_stock_rule_can_be_named_test() {
   let pairs = [
-    #(assert_ok_pattern.rule(), assert_ok_pattern.named(name: "renamed")),
+    #(
+      assert_ok_pattern.rule(),
+      assert_ok_pattern.named(name: "renamed", allowed_functions: ["main"]),
+    ),
     #(
       avoid_panic.rule(),
-      avoid_panic.named(name: "renamed", allowed_functions: []),
+      avoid_panic.named(
+        name: "renamed",
+        allowed_functions: [],
+        allow_in_external_matches: True,
+      ),
     ),
     #(avoid_todo.rule(), avoid_todo.named(name: "renamed")),
     #(deep_nesting.rule(), deep_nesting.named(name: "renamed", threshold: 5)),
@@ -190,7 +218,10 @@ pub fn every_stock_rule_can_be_named_test() {
     #(redundant_case.rule(), redundant_case.named(name: "renamed")),
     #(short_variable_name.rule(), short_variable_name.named(name: "renamed")),
     #(string_inspect.rule(), string_inspect.named(name: "renamed")),
-    #(stringly_typed_error.rule(), stringly_typed_error.named(name: "renamed")),
+    #(
+      stringly_typed_error.rule(),
+      stringly_typed_error.named(name: "renamed", public_only: False),
+    ),
     #(thrown_away_error.rule(), thrown_away_error.named(name: "renamed")),
     #(todo_without_message.rule(), todo_without_message.named(name: "renamed")),
     #(trailing_underscore.rule(), trailing_underscore.named(name: "renamed")),
