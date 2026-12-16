@@ -12,24 +12,34 @@ type Context {
   /// meaning the Gleam body is an unreachable fallback.
   /// allowed_functions: names of functions whose panics are allowed.
   /// in_allowed_fn: True inside one of those functions.
+  /// allow_in_external_matches: when False, a panic inside an external
+  /// type match is reported like any other.
   Context(
     external_match_depth: Int,
     in_external_fn: Bool,
     allowed_functions: List(String),
     in_allowed_fn: Bool,
+    allow_in_external_matches: Bool,
   )
 }
 
 pub fn rule() -> rule.Rule {
-  named(name: "avoid_panic", allowed_functions: [])
+  named(
+    name: "avoid_panic",
+    allowed_functions: [],
+    allow_in_external_matches: True,
+  )
 }
 
 /// Build the rule under a name the caller chooses. A panic inside a
-/// top-level function named in `allowed_functions` gives no finding.
-/// Findings and `// nolint:` comments use the given name.
+/// top-level function named in `allowed_functions` gives no finding. When
+/// `allow_in_external_matches` is True, a panic in a case clause that
+/// matches a module-qualified constructor (a type you don't control) gives
+/// no finding either. Findings and `// nolint:` comments use the given name.
 pub fn named(
   name name: String,
   allowed_functions allowed_functions: List(String),
+  allow_in_external_matches allow_in_external_matches: Bool,
 ) -> rule.Rule {
   rule.new_with_context(
     name: name,
@@ -38,6 +48,7 @@ pub fn named(
       in_external_fn: False,
       allowed_functions: allowed_functions,
       in_allowed_fn: False,
+      allow_in_external_matches: allow_in_external_matches,
     ),
   )
   |> rule.with_default_severity(severity: rule.Error)
@@ -87,7 +98,9 @@ fn on_enter(
 
     // Panic inside an external type match is allowed — you're forced
     // to handle variants from a type you don't control.
-    glance.Panic(..) if context.external_match_depth > 0 -> #([], context)
+    glance.Panic(..)
+      if context.allow_in_external_matches && context.external_match_depth > 0
+    -> #([], context)
 
     // Panic in an @external fallback body is allowed — the body is
     // unreachable when externals cover all compile targets.
