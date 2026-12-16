@@ -19,6 +19,14 @@ fn now_ms() -> Int
 @external(erlang, "glinter_corpus_ffi", "schedulers_online")
 fn schedulers_online() -> Int
 
+/// An eunit test that may run for up to `seconds`. The timing tests check
+/// large corpora several times, which can take longer than the default five
+/// seconds on a slow machine; the limit they assert is their own.
+pub type Timed
+
+@external(erlang, "glinter_corpus_ffi", "with_timeout")
+fn with_timeout(seconds: Int, test_function: fn() -> Nil) -> Timed
+
 /// The longest a check of the corpus may take, in milliseconds. With 8
 /// schedulers a check takes about 0.3 s on a 2025 laptop, and a serial check
 /// about 3.5 s. With fewer schedulers the parallel check is slower, so the
@@ -35,7 +43,11 @@ fn rules() -> List(rule.Rule) {
 
 /// Check a generated corpus of 100,000 lines and fail when it takes longer
 /// than `limit_ms`.
-pub fn checks_a_large_corpus_in_time_test() {
+pub fn checks_a_large_corpus_in_time_test_() -> Timed {
+  with_timeout(60, checks_a_large_corpus_in_time)
+}
+
+fn checks_a_large_corpus_in_time() -> Nil {
   let files = corpus(file_count)
   let line_count =
     list.fold(files, 0, fn(total, file) {
@@ -62,6 +74,7 @@ pub fn checks_a_large_corpus_in_time_test() {
     list.count(report.findings, fn(finding) { finding.rule == "every_function" })
     == file_count * 8
   let assert True = elapsed <= limit_ms()
+  Nil
 }
 
 /// Checking four times as many small files with the project rule takes
@@ -69,7 +82,11 @@ pub fn checks_a_large_corpus_in_time_test() {
 /// of the files, or of the findings, takes about sixteen times as long.
 /// The built-in rules are left out: their time grows with the files and
 /// would hide such a step.
-pub fn check_time_grows_linearly_with_files_test() {
+pub fn check_time_grows_linearly_with_files_test_() -> Timed {
+  with_timeout(120, check_time_grows_linearly_with_files)
+}
+
+fn check_time_grows_linearly_with_files() -> Nil {
   let large = list.map(numbers(16_000), small_file)
   let small = list.take(large, 4000)
   let small_ms = int.max(best_time(small), 1)
@@ -82,6 +99,7 @@ pub fn check_time_grows_linearly_with_files_test() {
     <> " ms",
   )
   let assert True = large_ms < 8 * small_ms
+  Nil
 }
 
 fn small_file(n: Int) -> SourceFile {
