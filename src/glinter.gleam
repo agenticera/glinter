@@ -411,19 +411,22 @@ fn run_unused_exports(
       let test_dir = project_prefix <> "test/"
       let parsed_test = case simplifile.is_directory(test_dir) {
         Ok(True) ->
-          discover_files([test_dir])
-          |> list.filter_map(fn(abs_path) {
-            let rel_path = source.strip_prefix(abs_path, project_prefix)
-            case simplifile.read(abs_path) {
-              Ok(source) ->
-                case glance.module(source) {
-                  Ok(module) ->
-                    Ok(#(rel_path, file_path_to_module_path(rel_path), module))
-                  Error(_) -> Error(Nil)
-                }
-              Error(_) -> Error(Nil)
-            }
-          })
+          pmap(
+            fn(abs_path) {
+              let rel_path = source.strip_prefix(abs_path, project_prefix)
+              case simplifile.read(abs_path) {
+                Ok(source) ->
+                  case glance.module(source) {
+                    Ok(module) ->
+                      Ok(#(rel_path, file_path_to_module_path(rel_path), module))
+                    Error(_) -> Error(Nil)
+                  }
+                Error(_) -> Error(Nil)
+              }
+            },
+            discover_files([test_dir]),
+          )
+          |> list.filter_map(fn(parsed) { parsed })
         _ -> []
       }
 

@@ -672,3 +672,34 @@ pub fn use_through_any_import_of_a_consumer_counts_test() {
       severity: rule.Warning,
     )
 }
+
+pub fn a_use_by_any_importer_counts_test() {
+  let users =
+    parse(
+      path: "src/myapp/users.gleam",
+      module_path: "myapp/users",
+      source: "pub fn create() { Nil }
+       pub fn delete() { Nil }",
+    )
+  let first =
+    parse(
+      path: "src/myapp/a.gleam",
+      module_path: "myapp/a",
+      source: "import myapp/users
+       fn run() { users.create() }",
+    )
+  let second =
+    parse(
+      path: "src/myapp/b.gleam",
+      module_path: "myapp/b",
+      source: "import myapp/users
+       fn run() { users.delete() }",
+    )
+  let assert [] =
+    unused_exports.check_unused_exports(
+      parsed_src: [users, first, second],
+      parsed_test: [],
+      parsed_extra_consumers: [],
+      severity: rule.Warning,
+    )
+}
