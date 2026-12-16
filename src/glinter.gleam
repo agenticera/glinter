@@ -38,7 +38,6 @@ import glinter/rules/unnecessary_variable
 import glinter/rules/unqualified_import
 import glinter/rules/unwrap_used
 import glinter/runner
-import glinter/annotation
 import glinter/source
 import glinter/unused_exports
 import simplifile
@@ -171,28 +170,24 @@ fn run_with_args_and_clock(
   let scan_only_parsed = list.reverse(scan_only_parsed)
 
   let all_rules = apply_config(module_rules, cfg)
-  let per_file_results =
-    runner.run(rules: all_rules, files: parsed_files, config: cfg)
+  let rule_results =
+    runner.run_unsuppressed(rules: all_rules, files: parsed_files, config: cfg)
 
   // Cross-module: unused exports detection (special-cased — needs file paths
   // and src/test distinction that the project rule API doesn't yet provide).
   // Scan-only modules participate as consumers so their imports are visible,
   // but no results are reported on them.
-  let unfiltered_unused_export_results =
-    run_unused_exports(parsed_files, scan_only_parsed, project_prefix, cfg)
   let unused_export_results =
-    apply_nolint_filter(unfiltered_unused_export_results, parsed_files)
-  // The per-file runner emits nolint_unused for annotations targeting
-  // cross-file rules (like unused_exports) because it doesn't see those
-  // results. Reconcile by removing nolint_unused warnings whose annotations
-  // actually suppressed a cross-file result.
-  let per_file_results =
-    reconcile_cross_file_nolint(
-      per_file_results,
-      unfiltered_unused_export_results,
-      parsed_files,
+    run_unused_exports(parsed_files, scan_only_parsed, project_prefix, cfg)
+
+  // nolint comments apply to every result of a file at once, so a comment
+  // that suppresses a cross-module result is not reported as unused.
+  let results =
+    runner.suppress(
+      results: list.append(rule_results, unused_export_results),
+      files: parsed_files,
+      config: cfg,
     )
-  let results = list.append(per_file_results, unused_export_results)
 
   // Cross-file: FFI usage detection (special-cased — scans .mjs files,
   // not Gleam AST). Returns results and .mjs source texts needed by the
@@ -392,97 +387,6 @@ fn file_path_to_module_path(path: String) -> String {
   |> string.split("/")
   |> list.drop(1)
   |> string.join("/")
-}
-
-/// Apply nolint annotation filtering to cross-module results.
-/// Groups results by file, looks up the source/module for each, and filters.
-fn apply_nolint_filter(
-  results: List(rule.LintResult),
-  parsed_files: List(#(String, String, glance.Module)),
-) -> List(rule.LintResult) {
-  results
-  |> list.filter(fn(r) {
-    case list.find(parsed_files, fn(f) { f.0 == r.file }) {
-      Ok(#(_, source_text, module)) ->
-        // Keep only if NOT filtered by annotations
-        runner.filter_annotations([r], source_text, module) != []
-      Error(_) -> True
-    }
-  })
-}
-
-/// Remove false nolint_unused warnings for annotations that suppressed
-/// cross-file results. The per-file runner can't see cross-file results when
-/// it emits nolint_unused, so we reconcile after the fact.
-fn reconcile_cross_file_nolint(
-  per_file_results: List(rule.LintResult),
-  cross_file_results: List(rule.LintResult),
-  parsed_files: List(#(String, String, glance.Module)),
-) -> List(rule.LintResult) {
-  list.filter(per_file_results, fn(r) {
-    case r.rule == "nolint_unused" {
-      False -> True
-      True ->
-        case list.find(parsed_files, fn(f) { f.0 == r.file }) {
-          Error(_) -> True
-          Ok(#(_, source_text, module)) -> {
-            let cross_file_for_file =
-              list.filter(cross_file_results, fn(cf) { cf.file == r.file })
-            !annotation_at_location_suppresses_any(
-              source_text,
-              module,
-              r.location,
-              cross_file_for_file,
-            )
-          }
-        }
-    }
-  })
-}
-
-/// Check if the nolint annotation at the given location would suppress any of
-/// the provided results. Uses the same scope rules as the runner: line-scope
-/// annotations match the next line, function-scope annotations match any line
-/// within the function body.
-fn annotation_at_location_suppresses_any(
-  source_text: String,
-  module: glance.Module,
-  nolint_location: glance.Span,
-  results: List(rule.LintResult),
-) -> Bool {
-  let annotations = annotation.parse(source_text)
-  let nolint_line =
-    source.byte_offset_to_line(source_text, nolint_location.start)
-  case list.find(annotations, fn(ann) { ann.comment_line == nolint_line }) {
-    Error(_) -> False
-    Ok(ann) -> {
-      let function_ranges =
-        module.functions
-        |> list.map(fn(func_def) {
-          let span = func_def.definition.location
-          #(
-            source.byte_offset_to_line(source_text, span.start),
-            source.byte_offset_to_line(source_text, span.end),
-          )
-        })
-      list.any(results, fn(result) {
-        let error_line =
-          source.byte_offset_to_line(source_text, result.location.start)
-        let rule_matches = list.contains(ann.rules, result.rule)
-        let line_matches = case ann.scope {
-          annotation.LineScope -> ann.target_line == error_line
-          annotation.FunctionScope ->
-            list.any(function_ranges, fn(range) {
-              range.0 == ann.target_line
-              && error_line >= range.0
-              && error_line <= range.1
-            })
-          annotation.Stale -> False
-        }
-        rule_matches && line_matches
-      })
-    }
-  }
 }
 
 /// Run unused exports detection as a cross-module pass.

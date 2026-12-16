@@ -325,6 +325,7 @@ import gleam/list
 import glinter/rule
 import glinter/rules/avoid_panic
 import glinter/runner.{Policy, RulePolicy}
+import glinter/suppression
 
 pub fn lint(sources: List(#(String, String))) -> runner.Report {
   let files =
@@ -339,6 +340,7 @@ pub fn lint(sources: List(#(String, String))) -> runner.Report {
           RulePolicy(roots: ["src"], severity: rule.Warning, ignored_paths: []),
         ),
       ]),
+      suppressions: suppression.Lenient,
     )
   runner.check(files: files, rules: [avoid_panic.rule()], policy: policy)
 }
@@ -346,7 +348,7 @@ pub fn lint(sources: List(#(String, String))) -> runner.Report {
 
 Each built-in rule module also has a `named` constructor, so a tool can run a rule under its own name and with its own settings. Findings and `// nolint:` comments then use that name. For example `avoid_panic.named(name: "no_panic", allowed_functions: ["main"])` allows a panic in `main`, and `deep_nesting.named(name: "nesting", threshold: 3)` lowers the nesting limit. `rule()` keeps the built-in name and defaults.
 
-For each rule name, the policy gives the roots the rule checks, the severity of its findings and the path patterns it ignores. A rule with no policy entry checks every file at its default severity. Each finding in the report carries the rule name, file, line, message, details and the severity the policy applied. Files that do not parse are listed in `report.parse_failures`. `// nolint:` comments work as in a CLI run.
+For each rule name, the policy gives the roots the rule checks, the severity of its findings and the path patterns it ignores. A rule with no policy entry checks every file at its default severity. Each finding in the report carries the rule name, file, line, message, details and the severity the policy applied. Files that do not parse are listed in `report.parse_failures`. With `suppression.Lenient`, `// nolint:` comments work as in a CLI run. `suppression.Strict` makes them strict: every comment must name at least one rule the run knows and give a reason after `--`, the reason must not contain a banned text, and some rules can be made impossible to suppress. A comment that breaks a requirement suppresses nothing and gives one finding under the name you choose; a valid comment that suppresses nothing gives a finding under a second name.
 
 ## Running tests
 

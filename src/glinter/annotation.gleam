@@ -1,5 +1,6 @@
 import gleam/bool
 import gleam/list
+import gleam/option.{type Option, None, Some}
 import gleam/string
 
 pub type Scope {
@@ -20,11 +21,21 @@ pub type Annotation {
     /// silently breaking the suppression. Inline annotations do NOT suppress;
     /// the runner emits a `nolint_inline` warning instead.
     inline: Bool,
+    /// The text after `--`, trimmed. None when the comment has no `--`.
+    reason: Option(String),
   )
 }
 
 /// Parse source text for // nolint: comments and return annotations.
+/// Comments that name no rule are left out.
 pub fn parse(source: String) -> List(Annotation) {
+  parse_all(source)
+  |> list.filter(fn(annotation) { annotation.rules != [] })
+}
+
+/// Parse source text for // nolint: comments and return annotations,
+/// including comments that name no rule (their `rules` list is empty).
+pub fn parse_all(source: String) -> List(Annotation) {
   let lines = string.split(source, "\n")
   parse_lines(lines, 1, [])
 }
@@ -38,7 +49,7 @@ fn parse_lines(
     [] -> list.reverse(acc)
     [line, ..rest] -> {
       case extract_nolint(line) {
-        Ok(rules) -> {
+        Ok(#(rules, reason)) -> {
           let #(scope, target_line) = determine_scope(line, rest, line_num)
           let inline = is_inline(line)
           let annotation =
@@ -48,6 +59,7 @@ fn parse_lines(
               target_line: target_line,
               scope: scope,
               inline: inline,
+              reason: reason,
             )
           parse_lines(rest, line_num + 1, [annotation, ..acc])
         }
@@ -57,10 +69,13 @@ fn parse_lines(
   }
 }
 
-/// Extract rule names from a line containing // nolint: or /// nolint:.
-/// String literals are masked before searching so that nolint markers inside
-/// strings (e.g. `let text = "// nolint: avoid_panic"`) are not matched.
-fn extract_nolint(line: String) -> Result(List(String), Nil) {
+/// Extract rule names and the reason from a line containing // nolint: or
+/// /// nolint:. String literals are masked before searching so that nolint
+/// markers inside strings (e.g. `let text = "// nolint: avoid_panic"`) are
+/// not matched.
+fn extract_nolint(
+  line: String,
+) -> Result(#(List(String), Option(String)), Nil) {
   let masked = mask_strings(line)
   let after_prefix = case string.split(masked, "/// nolint:") {
     [prefix, after, ..] ->
@@ -80,20 +95,29 @@ fn extract_nolint(line: String) -> Result(List(String), Nil) {
   }
   case after_prefix {
     Ok(after) -> {
-      // Strip reason (everything after --)
-      let rules_part = case string.split(after, "--") {
-        [before_reason, ..] -> before_reason
-        _ -> after
+      // The reason is everything after the first --. String contents are
+      // masked in `after`, so read the reason from the same columns of the
+      // original line.
+      let #(rules_part, reason) = case string.split_once(after, "--") {
+        Ok(#(before_reason, _)) -> {
+          let reason_start =
+            string.length(masked)
+            - string.length(after)
+            + string.length(before_reason)
+            + 2
+          #(
+            before_reason,
+            Some(string.trim(string.drop_start(line, reason_start))),
+          )
+        }
+        Error(Nil) -> #(after, None)
       }
       let rules =
         rules_part
         |> string.split(",")
         |> list.map(string.trim)
         |> list.filter(fn(s) { s != "" })
-      case rules {
-        [] -> Error(Nil)
-        _ -> Ok(rules)
-      }
+      Ok(#(rules, reason))
     }
     Error(_) -> Error(Nil)
   }
