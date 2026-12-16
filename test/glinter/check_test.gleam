@@ -4,6 +4,7 @@ import gleam/list
 import glinter/config
 import glinter/rule.{SourceFile}
 import glinter/runner.{Finding, Policy, RulePolicy}
+import glinter/suppression
 
 /// A rule that flags every use of the variable `foo`.
 fn foo_rule(severity: rule.Severity) -> rule.Rule {
@@ -47,7 +48,7 @@ fn file(path: String, source: String) -> rule.SourceFile {
 }
 
 fn policy(rules: List(#(String, runner.RulePolicy))) -> runner.Policy {
-  Policy(rules: dict.from_list(rules))
+  Policy(rules: dict.from_list(rules), suppressions: suppression.Lenient)
 }
 
 const foo_source = "pub fn main() {\n  foo\n}\n"
