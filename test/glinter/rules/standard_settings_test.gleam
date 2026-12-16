@@ -172,6 +172,28 @@ pub fn other(text: String) -> Result(Int, reason.Reason) {
   let assert [4] = lines(source, stringly_typed_error.rule())
 }
 
+pub fn stringly_typed_error_follows_aliases_of_aliases_test() {
+  let source =
+    "pub fn parse(text: String) -> Result(Int, Outer) {
+  Error(text)
+}
+
+pub fn tagged(text: String) -> Result(Int, Tagged(Int)) {
+  Error(text)
+}
+
+type Outer =
+  Inner
+
+type Inner =
+  String
+
+type Tagged(a) =
+  String
+"
+  let assert [1, 5] = lines(source, string_error(False))
+}
+
 pub fn stringly_typed_error_public_only_skips_private_functions_test() {
   let source =
     "fn parse(text: String) -> Result(Int, String) {

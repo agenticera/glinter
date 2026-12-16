@@ -50,3 +50,18 @@ pub fn flags_let_assert_outside_main_test() {
     )
   let assert True = list.length(results) == 1
 }
+
+pub fn flags_let_assert_in_any_order_after_main_test() {
+  let before =
+    test_helpers.lint_string_rule(
+      "pub fn start() { let assert Ok(db) = open_db() \n db } pub fn main() { start() }",
+      assert_ok_pattern.rule(),
+    )
+  let after =
+    test_helpers.lint_string_rule(
+      "pub fn main() { start() } pub fn start() { let assert Ok(db) = open_db() \n db }",
+      assert_ok_pattern.rule(),
+    )
+  let assert True = list.length(before) == 1
+  let assert True = list.length(after) == 1
+}

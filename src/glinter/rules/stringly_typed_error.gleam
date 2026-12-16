@@ -24,14 +24,7 @@ fn check_module(
   module: glance.Module,
   public_only: Bool,
 ) -> List(rule.RuleError) {
-  let string_aliases =
-    list.filter_map(module.type_aliases, fn(definition) {
-      let alias = definition.definition
-      case alias.parameters, is_string_type(alias.aliased, []) {
-        [], True -> Ok(alias.name)
-        _, _ -> Error(Nil)
-      }
-    })
+  let string_aliases = string_aliases(module.type_aliases, [])
   module.functions
   |> list.filter(fn(definition) {
     !public_only || definition.definition.publicity == glance.Public
@@ -39,6 +32,29 @@ fn check_module(
   |> list.flat_map(fn(definition) {
     check_function(definition, definition.definition.location, string_aliases)
   })
+}
+
+/// The names of the module's type aliases that resolve to String, directly
+/// or through other aliases in the module. Repeats until no alias is added.
+fn string_aliases(
+  definitions: List(glance.Definition(glance.TypeAlias)),
+  found: List(String),
+) -> List(String) {
+  let added =
+    list.filter_map(definitions, fn(definition) {
+      let alias = definition.definition
+      case
+        !list.contains(found, alias.name)
+        && is_string_type(alias.aliased, found)
+      {
+        True -> Ok(alias.name)
+        False -> Error(Nil)
+      }
+    })
+  case added {
+    [] -> found
+    _ -> string_aliases(definitions, list.append(found, added))
+  }
 }
 
 fn check_function(
@@ -68,7 +84,7 @@ fn check_function(
 fn is_string_type(t: glance.Type, string_aliases: List(String)) -> Bool {
   case t {
     glance.NamedType(_, "String", _, []) -> True
-    glance.NamedType(_, name, None, []) -> list.contains(string_aliases, name)
+    glance.NamedType(_, name, None, _) -> list.contains(string_aliases, name)
     _ -> False
   }
 }
