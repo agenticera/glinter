@@ -55,6 +55,31 @@ pub fn avoid_panic_named_allows_listed_functions_test() {
     ])
 }
 
+pub fn avoid_panic_named_allowance_ends_with_its_function_test() {
+  // Functions are visited in reverse source order, so put the allowed
+  // function first as well as last.
+  let source =
+    "pub fn helper() {
+  panic as \"helper\"
+}
+
+pub fn main() {
+  panic as \"entry\"
+}
+
+pub fn other() {
+  panic as \"other\"
+}
+"
+  let assert [
+    Finding(rule: "X-1", line: 2, ..),
+    Finding(rule: "X-1", line: 10, ..),
+  ] =
+    check(source, [
+      avoid_panic.named(name: "X-1", allowed_functions: ["main"]),
+    ])
+}
+
 pub fn avoid_panic_default_allows_no_function_test() {
   let assert [
     Finding(rule: "avoid_panic", line: 2, ..),
