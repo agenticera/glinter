@@ -3,7 +3,13 @@ import gleam/string
 import glinter/rule
 
 pub fn rule() -> rule.Rule {
-  rule.new(name: "short_variable_name")
+  named(name: "short_variable_name")
+}
+
+/// Build the rule under a name the caller chooses. Findings and `// nolint:`
+/// comments use that name.
+pub fn named(name name: String) -> rule.Rule {
+  rule.new(name: name)
   |> rule.with_simple_statement_visitor(visitor: check_statement)
   |> rule.to_module_rule()
 }

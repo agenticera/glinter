@@ -10,13 +10,35 @@ type Context {
   /// >0 = inside that many nested case expressions with external constructors.
   /// in_external_fn: True when the function has @external for all targets,
   /// meaning the Gleam body is an unreachable fallback.
-  Context(external_match_depth: Int, in_external_fn: Bool)
+  /// allowed_functions: names of functions whose panics are allowed.
+  /// in_allowed_fn: True inside one of those functions.
+  Context(
+    external_match_depth: Int,
+    in_external_fn: Bool,
+    allowed_functions: List(String),
+    in_allowed_fn: Bool,
+  )
 }
 
 pub fn rule() -> rule.Rule {
+  named(name: "avoid_panic", allowed_functions: [])
+}
+
+/// Build the rule under a name the caller chooses. A panic inside a
+/// top-level function named in `allowed_functions` gives no finding.
+/// Findings and `// nolint:` comments use the given name.
+pub fn named(
+  name name: String,
+  allowed_functions allowed_functions: List(String),
+) -> rule.Rule {
   rule.new_with_context(
-    name: "avoid_panic",
-    initial: Context(external_match_depth: 0, in_external_fn: False),
+    name: name,
+    initial: Context(
+      external_match_depth: 0,
+      in_external_fn: False,
+      allowed_functions: allowed_functions,
+      in_allowed_fn: False,
+    ),
   )
   |> rule.with_default_severity(severity: rule.Error)
   |> rule.with_function_visitor(visitor: on_function)
@@ -35,6 +57,10 @@ fn on_function(
     Context(
       ..context,
       in_external_fn: helpers.has_all_external_targets(definition),
+      in_allowed_fn: list.contains(
+        context.allowed_functions,
+        definition.definition.name,
+      ),
     ),
   )
 }
@@ -66,6 +92,9 @@ fn on_enter(
     // Panic in an @external fallback body is allowed — the body is
     // unreachable when externals cover all compile targets.
     glance.Panic(..) if context.in_external_fn -> #([], context)
+
+    // Panic in a function the caller allows, such as an entry point.
+    glance.Panic(..) if context.in_allowed_fn -> #([], context)
 
     glance.Panic(..) -> #(
       [

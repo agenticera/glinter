@@ -4,7 +4,13 @@ import glinter/helpers
 import glinter/rule
 
 pub fn rule() -> rule.Rule {
-  rule.new(name: "unqualified_import")
+  named(name: "unqualified_import")
+}
+
+/// Build the rule under a name the caller chooses. Findings and `// nolint:`
+/// comments use that name.
+pub fn named(name name: String) -> rule.Rule {
+  rule.new(name: name)
   |> rule.with_simple_import_visitor(visitor: check_import)
   |> rule.to_module_rule()
 }

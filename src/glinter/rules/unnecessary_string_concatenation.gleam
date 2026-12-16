@@ -8,10 +8,13 @@ type Context {
 }
 
 pub fn rule() -> rule.Rule {
-  rule.new_with_context(
-    name: "unnecessary_string_concatenation",
-    initial: Context(concat_depth: 0),
-  )
+  named(name: "unnecessary_string_concatenation")
+}
+
+/// Build the rule under a name the caller chooses. Findings and `// nolint:`
+/// comments use that name.
+pub fn named(name name: String) -> rule.Rule {
+  rule.new_with_context(name: name, initial: Context(concat_depth: 0))
   |> rule.with_expression_enter_visitor(visitor: on_enter)
   |> rule.with_expression_exit_visitor(visitor: on_exit)
   |> rule.to_module_rule()

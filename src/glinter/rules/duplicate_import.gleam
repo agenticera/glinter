@@ -3,7 +3,13 @@ import gleam/set
 import glinter/rule
 
 pub fn rule() -> rule.Rule {
-  rule.new_with_context(name: "duplicate_import", initial: set.new())
+  named(name: "duplicate_import")
+}
+
+/// Build the rule under a name the caller chooses. Findings and `// nolint:`
+/// comments use that name.
+pub fn named(name name: String) -> rule.Rule {
+  rule.new_with_context(name: name, initial: set.new())
   |> rule.with_import_visitor(visitor: check_import)
   |> rule.to_module_rule()
 }
