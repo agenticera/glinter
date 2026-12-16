@@ -311,7 +311,40 @@ Built-in rules in `src/glinter/rules/` are the best examples to copy from:
 - `missing_labels.gleam`: custom `module_rule_from_fn` for pre-scanning
 - `unused_exports.gleam`: project-level cross-file analysis
 
+A rule that depends on where a file is (its path, module name or root directory) can use `rule.module_rule_from_file_fn`, or `rule.project_rule_from_file_fn` for a cross-file rule, which give the run function a `SourceFile`.
+
 If you write a rule that would be useful to the broader Gleam community, PRs are welcome. Contributed rules can ship with a default severity of `off` so projects opt in explicitly.
+
+## Using glinter as a library
+
+`glinter/runner.check` lints files you supply, with rules and a policy you supply, and returns a report. It reads no `gleam.toml`, prints nothing and never halts, so another tool can build its own configuration and output on top of it.
+
+```gleam
+import gleam/dict
+import gleam/list
+import glinter/rule
+import glinter/rules/avoid_panic
+import glinter/runner.{Policy, RulePolicy}
+
+pub fn lint(sources: List(#(String, String))) -> runner.Report {
+  let files =
+    list.map(sources, fn(entry) {
+      runner.source_file_from_path(path: entry.0, source: entry.1)
+    })
+  let policy =
+    Policy(
+      rules: dict.from_list([
+        #(
+          "avoid_panic",
+          RulePolicy(roots: ["src"], severity: rule.Warning, ignored_paths: []),
+        ),
+      ]),
+    )
+  runner.check(files: files, rules: [avoid_panic.rule()], policy: policy)
+}
+```
+
+For each rule name, the policy gives the roots the rule checks, the severity of its findings and the path patterns it ignores. A rule with no policy entry checks every file at its default severity. Each finding in the report carries the rule name, file, line, message, details and the severity the policy applied. Files that do not parse are listed in `report.parse_failures`. `// nolint:` comments work as in a CLI run.
 
 ## Running tests
 
