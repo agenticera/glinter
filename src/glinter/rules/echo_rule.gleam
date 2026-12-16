@@ -2,7 +2,13 @@ import glance
 import glinter/rule
 
 pub fn rule() -> rule.Rule {
-  rule.new(name: "echo")
+  named(name: "echo")
+}
+
+/// Build the rule under a name the caller chooses. Findings and `// nolint:`
+/// comments use that name.
+pub fn named(name name: String) -> rule.Rule {
+  rule.new(name: name)
   |> rule.with_simple_expression_visitor(visitor: check_expression)
   |> rule.to_module_rule()
 }

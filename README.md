@@ -344,6 +344,8 @@ pub fn lint(sources: List(#(String, String))) -> runner.Report {
 }
 ```
 
+Each built-in rule module also has a `named` constructor, so a tool can run a rule under its own name and with its own settings. Findings and `// nolint:` comments then use that name. For example `avoid_panic.named(name: "no_panic", allowed_functions: ["main"])` allows a panic in `main`, and `deep_nesting.named(name: "nesting", threshold: 3)` lowers the nesting limit. `rule()` keeps the built-in name and defaults.
+
 For each rule name, the policy gives the roots the rule checks, the severity of its findings and the path patterns it ignores. A rule with no policy entry checks every file at its default severity. Each finding in the report carries the rule name, file, line, message, details and the severity the policy applied. Files that do not parse are listed in `report.parse_failures`. `// nolint:` comments work as in a CLI run.
 
 ## Running tests

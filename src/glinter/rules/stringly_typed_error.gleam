@@ -3,7 +3,13 @@ import gleam/option.{Some}
 import glinter/rule
 
 pub fn rule() -> rule.Rule {
-  rule.new(name: "stringly_typed_error")
+  named(name: "stringly_typed_error")
+}
+
+/// Build the rule under a name the caller chooses. Findings and `// nolint:`
+/// comments use that name.
+pub fn named(name name: String) -> rule.Rule {
+  rule.new(name: name)
   |> rule.with_simple_function_visitor(visitor: check_function)
   |> rule.to_module_rule()
 }

@@ -7,10 +7,13 @@ type Context {
 }
 
 pub fn rule() -> rule.Rule {
-  rule.new_with_context(
-    name: "assert_ok_pattern",
-    initial: Context(current_function: None),
-  )
+  named(name: "assert_ok_pattern")
+}
+
+/// Build the rule under a name the caller chooses. Findings and `// nolint:`
+/// comments use that name.
+pub fn named(name name: String) -> rule.Rule {
+  rule.new_with_context(name: name, initial: Context(current_function: None))
   |> rule.with_function_visitor(visitor: track_function)
   |> rule.with_statement_visitor(visitor: check_statement)
   |> rule.to_module_rule()

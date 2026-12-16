@@ -2,14 +2,21 @@ import glance
 import gleam/int
 import glinter/rule
 
-const threshold = 5
-
 type Context {
-  Context(depth: Int)
+  Context(depth: Int, threshold: Int)
 }
 
 pub fn rule() -> rule.Rule {
-  rule.new_with_context(name: "deep_nesting", initial: Context(depth: 0))
+  named(name: "deep_nesting", threshold: 5)
+}
+
+/// Build the rule under a name the caller chooses, reporting nesting deeper
+/// than `threshold` levels. Findings and `// nolint:` comments use that name.
+pub fn named(name name: String, threshold threshold: Int) -> rule.Rule {
+  rule.new_with_context(
+    name: name,
+    initial: Context(depth: 0, threshold: threshold),
+  )
   |> rule.with_function_visitor(visitor: on_function)
   |> rule.with_expression_enter_visitor(visitor: on_enter)
   |> rule.with_expression_exit_visitor(visitor: on_exit)
@@ -21,9 +28,9 @@ pub fn rule() -> rule.Rule {
 fn on_function(
   _definition: glance.Definition(glance.Function),
   _span: glance.Span,
-  _context: Context,
+  context: Context,
 ) -> #(List(rule.RuleError), Context) {
-  #([], Context(depth: 1))
+  #([], Context(..context, depth: 1))
 }
 
 fn on_enter(
@@ -37,7 +44,7 @@ fn on_enter(
       // Report only at the exact crossing point (threshold + 1), not deeper.
       // The v3 visitor always recurses into children, unlike the V2 version
       // which stops at the violation. This ensures one report per nesting chain.
-      let errors = case new_depth == threshold + 1 {
+      let errors = case new_depth == context.threshold + 1 {
         True -> [
           rule.error(
             message: "Nesting is "
@@ -49,7 +56,7 @@ fn on_enter(
         ]
         False -> []
       }
-      #(errors, Context(depth: new_depth))
+      #(errors, Context(..context, depth: new_depth))
     }
     _ -> #([], context)
   }
@@ -63,7 +70,7 @@ fn on_exit(
   case expression {
     glance.Block(..) | glance.Case(..) | glance.Fn(..) -> #(
       [],
-      Context(depth: context.depth - 1),
+      Context(..context, depth: context.depth - 1),
     )
     _ -> #([], context)
   }

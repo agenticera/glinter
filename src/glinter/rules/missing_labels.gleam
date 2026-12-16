@@ -10,11 +10,13 @@ type Context {
 }
 
 pub fn rule() -> rule.Rule {
-  rule.module_rule_from_fn(
-    name: "missing_labels",
-    default_severity: rule.Warning,
-    run: run,
-  )
+  named(name: "missing_labels")
+}
+
+/// Build the rule under a name the caller chooses. Findings and `// nolint:`
+/// comments use that name.
+pub fn named(name name: String) -> rule.Rule {
+  rule.module_rule_from_fn(name: name, default_severity: rule.Warning, run: run)
 }
 
 /// Pre-collect all function signatures, then run an expression visitor

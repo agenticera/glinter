@@ -3,20 +3,24 @@ import gleam/int
 import glinter/analysis
 import glinter/rule
 
-const threshold = 100
-
 type Context {
   Context(total_branches: Int)
 }
 
 pub fn rule() -> rule.Rule {
-  rule.new_with_context(
-    name: "module_complexity",
-    initial: Context(total_branches: 0),
-  )
+  named(name: "module_complexity", threshold: 100)
+}
+
+/// Build the rule under a name the caller chooses, reporting modules with
+/// more than `threshold` branches in total. Findings and `// nolint:`
+/// comments use that name.
+pub fn named(name name: String, threshold threshold: Int) -> rule.Rule {
+  rule.new_with_context(name: name, initial: Context(total_branches: 0))
   |> rule.with_default_severity(severity: rule.Off)
   |> rule.with_function_visitor(visitor: count_function)
-  |> rule.with_final_evaluation(evaluator: evaluate)
+  |> rule.with_final_evaluation(evaluator: fn(context) {
+    evaluate(context, threshold)
+  })
   |> rule.to_module_rule()
 }
 
@@ -30,7 +34,7 @@ fn count_function(
   #([], Context(total_branches: context.total_branches + count))
 }
 
-fn evaluate(context: Context) -> List(rule.RuleError) {
+fn evaluate(context: Context, threshold: Int) -> List(rule.RuleError) {
   case context.total_branches > threshold {
     True -> [
       rule.error(

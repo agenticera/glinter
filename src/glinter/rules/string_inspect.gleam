@@ -9,10 +9,13 @@ type Context {
 }
 
 pub fn rule() -> rule.Rule {
-  rule.new_with_context(
-    name: "string_inspect",
-    initial: Context(allowed_vars: set.new()),
-  )
+  named(name: "string_inspect")
+}
+
+/// Build the rule under a name the caller chooses. Findings and `// nolint:`
+/// comments use that name.
+pub fn named(name name: String) -> rule.Rule {
+  rule.new_with_context(name: name, initial: Context(allowed_vars: set.new()))
   |> rule.with_function_visitor(visitor: collect_generic_params)
   |> rule.with_expression_enter_visitor(visitor: check_expression)
   |> rule.to_module_rule()

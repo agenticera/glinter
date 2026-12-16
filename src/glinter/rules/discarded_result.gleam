@@ -9,10 +9,13 @@ type Context {
 }
 
 pub fn rule() -> rule.Rule {
-  rule.new_with_context(
-    name: "discarded_result",
-    initial: Context(in_external_fn: False),
-  )
+  named(name: "discarded_result")
+}
+
+/// Build the rule under a name the caller chooses. Findings and `// nolint:`
+/// comments use that name.
+pub fn named(name name: String) -> rule.Rule {
+  rule.new_with_context(name: name, initial: Context(in_external_fn: False))
   |> rule.with_function_visitor(visitor: on_function)
   |> rule.with_statement_visitor(visitor: check_statement)
   |> rule.to_module_rule()
