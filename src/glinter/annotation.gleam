@@ -77,10 +77,12 @@ fn extract_nolint(
   line: String,
 ) -> Result(#(List(String), Option(String)), Nil) {
   let masked = mask_strings(line)
-  let after_prefix = case string.split(masked, "/// nolint:") {
+  // `after` is the text between the first marker and any second one;
+  // `start` is the column where it begins.
+  let after_marker = case string.split(masked, "/// nolint:") {
     [prefix, after, ..] ->
       case string.trim(prefix) {
-        "" -> Ok(after)
+        "" -> Ok(#(string.length(prefix) + string.length("/// nolint:"), after))
         _ -> Error(Nil)
       }
     _ ->
@@ -88,23 +90,20 @@ fn extract_nolint(
         True -> Error(Nil)
         False ->
           case string.split(masked, "// nolint:") {
-            [_, after, ..] -> Ok(after)
+            [prefix, after, ..] ->
+              Ok(#(string.length(prefix) + string.length("// nolint:"), after))
             _ -> Error(Nil)
           }
       }
   }
-  case after_prefix {
-    Ok(after) -> {
-      // The reason is everything after the first --. String contents are
-      // masked in `after`, so read the reason from the same columns of the
-      // original line.
+  case after_marker {
+    Ok(#(start, after)) -> {
+      // The reason is the rest of the line after the first -- that follows
+      // the marker. String contents are masked in `after`, so the reason is
+      // read from the same columns of the original line.
       let #(rules_part, reason) = case string.split_once(after, "--") {
         Ok(#(before_reason, _)) -> {
-          let reason_start =
-            string.length(masked)
-            - string.length(after)
-            + string.length(before_reason)
-            + 2
+          let reason_start = start + string.length(before_reason) + 2
           #(
             before_reason,
             Some(string.trim(string.drop_start(line, reason_start))),

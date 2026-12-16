@@ -316,3 +316,61 @@ qux
 ",
     )
 }
+
+pub fn second_marker_does_not_hide_a_banned_reason_test() {
+  let source =
+    "pub fn f() {
+  // nolint: avoid_panic -- temporary, see // nolint: docs
+  panic as \"x\"
+}
+"
+  let assert [#("bad_nolint", 2), #("avoid_panic", 3)] =
+    names_and_lines(check(source, [avoid_panic.rule()]))
+  let assert [
+    annotation.Annotation(
+      reason: Some("temporary, see // nolint: docs"),
+      rules: ["avoid_panic"],
+      ..,
+    ),
+  ] = annotation.parse_all(source)
+}
+
+pub fn empty_reason_is_invalid_test() {
+  let source =
+    "pub fn f() {
+  // nolint: avoid_panic --
+  panic as \"x\"
+}
+"
+  let assert [
+    Finding(
+      rule: "bad_nolint",
+      message: "Invalid nolint comment: it gives no reason after --",
+      ..,
+    ),
+    Finding(rule: "avoid_panic", ..),
+  ] = check(source, [avoid_panic.rule()])
+}
+
+pub fn banned_texts_match_in_any_letter_case_and_skip_empty_texts_test() {
+  let source =
+    "pub fn f() {
+  // nolint: avoid_panic -- a known WorkAround in the driver
+  panic as \"x\"
+}
+"
+  let banned = fn(texts) {
+    suppression.Strict(
+      banned_reasons: texts,
+      never_suppressible: [],
+      invalid_name: "bad_nolint",
+      unused_name: "unused_nolint",
+    )
+  }
+  let assert [#("bad_nolint", 2), #("avoid_panic", 3)] =
+    names_and_lines(
+      check_with(source, [avoid_panic.rule()], banned(["WORKAROUND"]), []),
+    )
+  let assert [] =
+    check_with(source, [avoid_panic.rule()], banned(["", "hack"]), [])
+}

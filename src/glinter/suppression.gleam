@@ -27,8 +27,8 @@ pub type Suppressions {
   /// suppresses nothing gives one finding named `unused_name`. Both are
   /// errors unless a policy sets another severity.
   ///
-  /// - `banned_reasons`: a reason that contains one of these texts, in any
-  ///   letter case, is invalid.
+  /// - `banned_reasons`: plain texts, not patterns. A reason that contains
+  ///   one of them, in any letter case, is invalid. Empty texts are ignored.
   /// - `never_suppressible`: rule names that no comment may name.
   Strict(
     banned_reasons: List(String),
@@ -115,7 +115,10 @@ fn problems(
             text -> {
               let lower = string.lowercase(text)
               list.filter_map(banned_reasons, fn(banned) {
-                case string.contains(lower, string.lowercase(banned)) {
+                case
+                  banned != ""
+                  && string.contains(lower, string.lowercase(banned))
+                {
                   True -> Ok("its reason contains \"" <> banned <> "\"")
                   False -> Error(Nil)
                 }
