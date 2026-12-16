@@ -132,42 +132,38 @@ fn run_with_args_and_clock(
     discover_files(scan_only_paths)
     |> list.map(fn(f) { source.strip_prefix(f, project_prefix) })
 
-  let parse_file = fn(
-    acc: #(List(#(String, String, glance.Module)), List(#(String, String))),
-    file_path: String,
-  ) {
-    let read_path = project_prefix <> file_path
-    case simplifile.read(read_path) {
-      Error(_) -> {
-        io.println_error("Error: Could not read " <> read_path)
-        acc
-      }
-      Ok(source) ->
-        case glance.module(source) {
-          Error(_) -> {
-            io.println_error("Error: Failed to parse " <> read_path)
-            acc
-          }
-          Ok(module) -> #([#(file_path, source, module), ..acc.0], [
-            #(file_path, source),
-            ..acc.1
-          ])
+  // Read and parse the files in parallel, then report failures in file
+  // order, so the output does not depend on scheduling.
+  let parse_files = fn(paths: List(String)) {
+    pmap(
+      fn(file_path) {
+        let read_path = project_prefix <> file_path
+        case simplifile.read(read_path) {
+          Error(_) -> Error("Error: Could not read " <> read_path)
+          Ok(source) ->
+            case glance.module(source) {
+              Error(_) -> Error("Error: Failed to parse " <> read_path)
+              Ok(module) -> Ok(#(file_path, source, module))
+            }
         }
-    }
+      },
+      paths,
+    )
+    |> list.filter_map(fn(parsed) {
+      case parsed {
+        Error(message) -> {
+          io.println_error(message)
+          Error(Nil)
+        }
+        Ok(file) -> Ok(file)
+      }
+    })
   }
 
-  // Read and parse lintable files
-  let #(parsed_files, sources) =
-    file_paths
-    |> list.fold(#([], []), parse_file)
-  let parsed_files = list.reverse(parsed_files)
-  let sources = list.reverse(sources)
-
-  // Read and parse scan-only files (for cross-module usage detection)
-  let #(scan_only_parsed, _) =
-    scan_only_file_paths
-    |> list.fold(#([], []), parse_file)
-  let scan_only_parsed = list.reverse(scan_only_parsed)
+  // Lintable files, then scan-only files (for cross-module usage detection)
+  let parsed_files = parse_files(file_paths)
+  let sources = list.map(parsed_files, fn(file) { #(file.0, file.1) })
+  let scan_only_parsed = parse_files(scan_only_file_paths)
 
   let all_rules = apply_config(module_rules, cfg)
   let rule_results =
@@ -234,7 +230,8 @@ pub fn main() {
   run(extra_rules: [])
 }
 
-fn built_in_rules() -> List(rule.Rule) {
+/// Every built-in rule with its default settings, as the CLI runs them.
+pub fn built_in_rules() -> List(rule.Rule) {
   [
     avoid_panic.rule(),
     avoid_todo.rule(),
@@ -476,3 +473,6 @@ fn halt(status: Int) -> Nil
 
 @external(erlang, "glinter_ffi", "monotonic_time_ms")
 fn monotonic_time_ms() -> Int
+
+@external(erlang, "glinter_ffi", "pmap")
+fn pmap(func: fn(a) -> b, items: List(a)) -> List(b)

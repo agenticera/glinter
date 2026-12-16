@@ -6,8 +6,10 @@ import glance.{
   type Type, Attribute, Constant, CustomType, Definition, Function, Public,
   TypeAlias,
 }
+import gleam/dict.{type Dict}
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import gleam/string
 import glinter/rule
 
@@ -626,12 +628,19 @@ pub fn check_unused_exports(
     |> list.append(parsed_test)
     |> list.append(parsed_extra_consumers)
 
+  // Only a file that imports a module can use its members, so each module
+  // is checked against its importers only.
+  let importers = importers_by_module(all_consumers)
+
   // For each src file, collect pub definitions and check usage
   parsed_src
   |> list.flat_map(fn(src) {
     let #(file_path, module_path, module) = src
     let pub_defs = collect_pub_definitions(module)
-    let other_files = list.filter(all_consumers, fn(f) { f.0 != file_path })
+    let other_files =
+      dict.get(importers, module_path)
+      |> result.unwrap([])
+      |> list.filter(fn(f) { f.0 != file_path })
 
     pub_defs
     |> list.filter_map(fn(pub_def) {
@@ -669,6 +678,23 @@ pub fn check_unused_exports(
             details: "",
           ))
       }
+    })
+  })
+}
+
+/// The consumers of each imported module path, in consumer order.
+fn importers_by_module(
+  consumers: List(#(String, String, glance.Module)),
+) -> Dict(String, List(#(String, String, glance.Module))) {
+  list.fold(list.reverse(consumers), dict.new(), fn(importers, consumer) {
+    let #(_, _, module) = consumer
+    module.imports
+    |> list.map(fn(def) { def.definition.module })
+    |> list.unique()
+    |> list.fold(importers, fn(importers, imported) {
+      dict.upsert(importers, imported, fn(existing) {
+        [consumer, ..option.unwrap(existing, [])]
+      })
     })
   })
 }

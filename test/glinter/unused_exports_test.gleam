@@ -642,3 +642,33 @@ type Helper { X }",
     )
   let assert True = results == []
 }
+
+pub fn use_through_any_import_of_a_consumer_counts_test() {
+  let src_files = [
+    parse(
+      path: "src/myapp/users.gleam",
+      module_path: "myapp/users",
+      source: "pub fn create() { Nil }",
+    ),
+    parse(
+      path: "src/myapp/teams.gleam",
+      module_path: "myapp/teams",
+      source: "pub fn create() { Nil }",
+    ),
+    parse(
+      path: "src/myapp/main.gleam",
+      module_path: "myapp/main",
+      source: "import myapp/teams
+       import myapp/users
+       fn main() { teams.create()
+       users.create() }",
+    ),
+  ]
+  let assert [] =
+    unused_exports.check_unused_exports(
+      parsed_src: src_files,
+      parsed_test: [],
+      parsed_extra_consumers: [],
+      severity: rule.Warning,
+    )
+}
