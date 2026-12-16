@@ -340,3 +340,80 @@ pub fn run_gives_rules_the_file_context_test() {
       config: config.default(),
     )
 }
+
+pub fn check_applies_roots_and_ignored_paths_to_nolint_findings_test() {
+  let source = "pub fn main() {\n  // nolint: no_foo -- reason\n  bar\n}\n"
+  let files = [
+    file("src/app.gleam", source),
+    file("src/generated/api.gleam", source),
+    file("test/app_test.gleam", source),
+  ]
+
+  let report =
+    runner.check(
+      files: files,
+      rules: [foo_rule(rule.Error)],
+      policy: policy([
+        #(
+          "nolint_unused",
+          RulePolicy(roots: ["src"], severity: rule.Warning, ignored_paths: [
+            "src/generated/",
+          ]),
+        ),
+      ]),
+    )
+
+  let assert [Finding(rule: "nolint_unused", file: "src/app.gleam", ..)] =
+    report.findings
+}
+
+fn module_names_rule() -> rule.Rule {
+  rule.project_rule_from_file_fn(
+    name: "module_names",
+    default_severity: rule.Warning,
+    run: fn(files) {
+      list.map(files, fn(entry) {
+        let #(file, _module): #(rule.SourceFile, glance.Module) = entry
+        #(
+          file.path,
+          rule.error(
+            message: file.root <> " " <> file.module_name,
+            details: "",
+            location: glance.Span(start: 0, end: 0),
+          ),
+        )
+      })
+    },
+  )
+}
+
+pub fn check_gives_project_rules_the_file_context_test() {
+  let report =
+    runner.check(
+      files: [
+        SourceFile(
+          path: "dev/tools/lint.gleam",
+          module_name: "tools/lint",
+          root: "dev",
+          source: "pub fn main() { Nil }",
+        ),
+      ],
+      rules: [module_names_rule()],
+      policy: policy([]),
+    )
+
+  let assert [Finding(rule: "module_names", message: "dev tools/lint", ..)] =
+    report.findings
+}
+
+pub fn run_gives_project_rules_the_file_context_test() {
+  let source = "pub fn main() { Nil }"
+  let assert Ok(module) = glance.module(source)
+
+  let assert [rule.LintResult(message: "src my_app/user", ..)] =
+    runner.run(
+      rules: [module_names_rule()],
+      files: [#("src/my_app/user.gleam", source, module)],
+      config: config.default(),
+    )
+}

@@ -311,7 +311,7 @@ Built-in rules in `src/glinter/rules/` are the best examples to copy from:
 - `missing_labels.gleam`: custom `module_rule_from_fn` for pre-scanning
 - `unused_exports.gleam`: project-level cross-file analysis
 
-A rule that depends on where a file is (its path, module name or root directory) can use `rule.module_rule_from_file_fn`, which gives the run function a `SourceFile`.
+A rule that depends on where a file is (its path, module name or root directory) can use `rule.module_rule_from_file_fn`, or `rule.project_rule_from_file_fn` for a cross-file rule, which give the run function a `SourceFile`.
 
 If you write a rule that would be useful to the broader Gleam community, PRs are welcome. Contributed rules can ship with a default severity of `off` so projects opt in explicitly.
 

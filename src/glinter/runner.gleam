@@ -131,12 +131,12 @@ fn check_project(
   let project_files =
     list.map(checked, fn(entry) {
       let #(file, module, _) = entry
-      #(file.path, module, file.source)
+      #(file, module)
     })
 
   rules
   |> list.flat_map(fn(r) {
-    rule.run_on_project(rule: r, files: project_files)
+    rule.run_on_project_files(rule: r, files: project_files)
     |> list.filter_map(fn(tagged) {
       let #(path, err) = tagged
       case dict.get(files, path) {
@@ -301,11 +301,11 @@ fn run_project_rules(
   files files: List(#(String, String, glance.Module)),
   config config: config.Config,
 ) -> List(LintResult) {
-  let file_tuples =
+  let project_files =
     files
     |> list.map(fn(f) {
       let #(display_path, source_text, module) = f
-      #(display_path, module, source_text)
+      #(source_file_from_path(path: display_path, source: source_text), module)
     })
 
   rules
@@ -313,7 +313,7 @@ fn run_project_rules(
     let rule_name = rule.name(r)
     let severity = rule.default_severity(r)
 
-    rule.run_on_project(rule: r, files: file_tuples)
+    rule.run_on_project_files(rule: r, files: project_files)
     |> list.filter_map(fn(tagged) {
       let #(file, err) = tagged
       case ignore.is_rule_ignored(file, rule_name, config.ignore) {

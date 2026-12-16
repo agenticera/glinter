@@ -125,7 +125,7 @@ pub opaque type Rule {
   ProjectRule(
     name: String,
     default_severity: Severity,
-    run: fn(List(#(String, glance.Module, String))) -> List(#(String, RuleError)),
+    run: fn(List(#(SourceFile, glance.Module))) -> List(#(String, RuleError)),
   )
 }
 
@@ -493,8 +493,28 @@ pub fn to_project_rule(schema: ProjectRuleSchema(pc, mc)) -> Rule {
   ProjectRule(
     name: schema.name,
     default_severity: schema.default_severity,
-    run: fn(files) { run_project_schema(schema, files) },
+    run: fn(files) {
+      run_project_schema(
+        schema,
+        list.map(files, fn(entry) {
+          let #(file, module): #(SourceFile, glance.Module) = entry
+          #(file.path, module, file.source)
+        }),
+      )
+    },
   )
+}
+
+/// Build a project Rule from a custom run function. The function receives
+/// every file of the run with its parsed module and returns errors paired
+/// with the path of the file they belong to. Use this when a cross-file
+/// rule depends on where files are, for example their module names.
+pub fn project_rule_from_file_fn(
+  name name: String,
+  default_severity default_severity: Severity,
+  run run: fn(List(#(SourceFile, glance.Module))) -> List(#(String, RuleError)),
+) -> Rule {
+  ProjectRule(name: name, default_severity: default_severity, run: run)
 }
 
 // --- Execution functions (called by orchestrator) ---
@@ -529,9 +549,29 @@ pub fn run_on_file(
 /// Run a project rule on all files. Returns errors paired with their file path.
 /// Module-visitor errors are tagged with the file they came from; final
 /// evaluation errors are tagged with whatever path the callback provides.
+/// The rule sees each file with an empty module name and root; use
+/// `run_on_project_files` when the rule needs them.
 pub fn run_on_project(
   rule rule: Rule,
   files files: List(#(String, glance.Module, String)),
+) -> List(#(String, RuleError)) {
+  run_on_project_files(
+    rule: rule,
+    files: list.map(files, fn(entry) {
+      let #(path, module, source) = entry
+      #(
+        SourceFile(path: path, module_name: "", root: "", source: source),
+        module,
+      )
+    }),
+  )
+}
+
+/// Run a project rule on all files, each with its parsed module. Returns
+/// errors paired with their file path.
+pub fn run_on_project_files(
+  rule rule: Rule,
+  files files: List(#(SourceFile, glance.Module)),
 ) -> List(#(String, RuleError)) {
   case rule {
     ProjectRule(run: run, ..) -> run(files)
