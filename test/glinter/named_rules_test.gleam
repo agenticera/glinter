@@ -29,12 +29,13 @@ import glinter/rules/unnecessary_variable
 import glinter/rules/unqualified_import
 import glinter/rules/unwrap_used
 import glinter/runner.{Finding, Policy}
+import glinter/suppression
 
 fn check(source: String, rules: List(rule.Rule)) -> List(runner.Finding) {
   runner.check(
     files: [runner.source_file_from_path(path: "src/app.gleam", source: source)],
     rules: rules,
-    policy: Policy(rules: dict.new()),
+    policy: Policy(rules: dict.new(), suppressions: suppression.Lenient),
   ).findings
 }
 
