@@ -1,6 +1,8 @@
 import glance
 import gleam/dict
+import gleam/int
 import gleam/list
+import gleam/string
 import glinter/rule
 import glinter/rules/error_context_lost
 import glinter/runner.{Policy}
@@ -693,4 +695,108 @@ pub fn a(data: Dynamic) -> Int {
 "
   let assert [] = replace_error_lines(source)
   let assert [6, 9, 9] = dropped_lines(source)
+}
+
+pub fn passed_on_or_bound_errors_and_closure_names_are_not_reported_test() {
+  let source =
+    "import gleam/dynamic/decode
+import gleam/list
+
+const fallback: Result(Int, Nil) = Error(Nil)
+
+pub fn a(data: Dynamic) -> Result(Int, List(DecodeError)) {
+  case decode.run(data, decode.int) {
+    Error(_) as e -> e
+    _ -> Ok(1)
+  }
+}
+
+pub fn b(data: Dynamic) -> Result(Int, List(DecodeError)) {
+  let r = decode.run(data, decode.int)
+  case r {
+    Error(_) -> r
+    Ok(n) -> check(n)
+  }
+}
+
+pub fn c(items: List(Dynamic)) -> Int {
+  list.each(items, fn(item) {
+    let fallback = decode.run(item, decode.int)
+    fallback
+  })
+  case fallback {
+    Ok(n) -> n
+    Error(_) -> 0
+  }
+}
+"
+  let assert [] = dropped_lines(source)
+}
+
+pub fn a_callback_that_discards_two_errors_is_reported_once_test() {
+  let source =
+    "import gleam/dynamic/decode
+
+fn both(a: Result(x, e), b: Result(y, f), cb: fn(e, f) -> z) -> z {
+  todo
+}
+
+pub fn a(d: Dynamic) -> Int {
+  both(decode.run(d, decode.int), decode.run(d, decode.int), fn(_, _) { 0 })
+}
+"
+  let assert [8] = dropped_lines(source)
+}
+
+/// Callers match a finding to its construct by location: the pattern, the
+/// name of the called function, or the callback.
+pub fn findings_are_at_the_pattern_the_function_name_or_the_callback_test() {
+  let source =
+    "import gleam/dynamic/decode
+import gleam/result
+
+fn with_ok(outcome: Result(a, e), otherwise: fn(e) -> b, next: fn(a) -> b) -> b {
+  todo
+}
+
+pub fn a(data: Dynamic) -> Int {
+  case decode.run(data, decode.int) {
+    Ok(n) -> n
+    Error(_) -> 0
+  }
+}
+
+pub fn b(data: Dynamic) -> Int {
+  decode.run(data, decode.int) |> result.unwrap(0)
+}
+
+pub fn c(data: Dynamic) -> Int {
+  with_ok(decode.run(data, decode.int), fn(_) { 0 }, fn(n) { n })
+}
+
+pub fn d(data: Dynamic) -> Result(Int, Nil) {
+  use _ <- result.try_recover(decode.run(data, decode.int))
+  Error(Nil)
+}
+"
+  let assert Ok(module) = glance.module(source)
+  let starts =
+    rule.run_on_module(rule: dropped_rule(), module: module, source: source)
+    |> list.map(fn(error) {
+      let glance.Span(start:, end:) = rule.error_location(error)
+      #(start, end)
+    })
+    |> list.sort(fn(a, b) { int.compare(a.0, b.0) })
+  let at = fn(text) {
+    let assert Ok(#(before, _)) = string.split_once(source, text)
+    let start = string.byte_size(before)
+    #(start, start + string.byte_size(text))
+  }
+  assert starts
+    == [
+      at("Error(_)"),
+      at("result.unwrap"),
+      at("fn(_) { 0 }"),
+      #(at("use _").0 + 4, at("use _").1),
+    ]
 }

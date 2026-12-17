@@ -10,7 +10,9 @@ import glinter/rule
 /// unqualified names. With `signatures`, replace_error is checked too, and
 /// `bound` holds the names bound so far in the current function. With
 /// `drops`, the other ways to discard an error are checked too, and a name
-/// bound without an annotation is known by the value it is bound to.
+/// bound without an annotation is known by the value it is bound to, and
+/// `outer` holds the names bound outside each anonymous function being
+/// visited, so that its names go out of scope after it.
 type Context {
   Context(
     qualifiers: List(String),
@@ -19,6 +21,7 @@ type Context {
     signatures: Option(Signatures),
     drops: Bool,
     bound: Dict(String, Binding),
+    outer: List(Dict(String, Binding)),
   )
 }
 
@@ -167,6 +170,7 @@ fn schema(
         signatures: signatures,
         drops: drops,
         bound: dict.new(),
+        outer: [],
       ),
     )
     |> rule.with_import_visitor(visitor: track_import)
@@ -200,7 +204,23 @@ fn schema(
               )
             False -> check_expression(expression, span, context)
           }
+          let context = case context.drops, expression {
+            True, glance.Fn(..) ->
+              Context(..context, outer: [context.bound, ..context.outer])
+            _, _ -> context
+          }
           #(errors, bind_expression(expression, context))
+        },
+      )
+      |> rule.with_expression_exit_visitor(
+        visitor: fn(expression, _span, context) {
+          case expression, context.outer {
+            glance.Fn(..), [bound, ..outer] if context.drops -> #(
+              [],
+              Context(..context, bound: bound, outer: outer),
+            )
+            _, _ -> #([], context)
+          }
         },
       )
   }
@@ -735,7 +755,7 @@ fn check_callbacks(
         Given(_) | Hole -> False
       }
     })
-  case callee(function, signatures, bound) {
+  let found = case callee(function, signatures, bound) {
     // map_error with fn(_) is reported whatever the error type, by
     // check_call.
     Ok(#(Some("gleam/result"), "map_error", _, _)) if !by_use -> []
@@ -794,6 +814,19 @@ fn check_callbacks(
       }
     Error(Nil) -> []
   }
+  // A callback that discards several parameters is one construct, reported
+  // once at its location.
+  list.fold(found, [], fn(kept, error) {
+    case
+      list.any(kept, fn(other) {
+        rule.error_location(other) == rule.error_location(error)
+      })
+    {
+      True -> kept
+      False -> [error, ..kept]
+    }
+  })
+  |> list.reverse
 }
 
 /// The positions of the discarded parameters of an anonymous function or a
@@ -874,7 +907,8 @@ fn callee(
 }
 
 /// A `case` arm that matches a Result subject with `Error(_)`, or with `_`
-/// when no arm of the case matches `Error` there.
+/// when no arm of the case matches `Error` there. An arm whose value is the
+/// subject variable itself passes the error on, and is not reported.
 fn check_case(
   subjects: List(glance.Expression),
   clauses: List(glance.Clause),
@@ -888,18 +922,25 @@ fn check_case(
   |> list.flat_map(fn(entry) {
     case entry {
       #(position, InformativeError(source)) -> {
-        let patterns =
+        let subject = case at(subjects, position) {
+          Ok(glance.Variable(_, name)) -> Some(name)
+          _ -> None
+        }
+        let arms =
           list.flat_map(clauses, fn(clause) {
             list.filter_map(clause.patterns, at(_, position))
+            |> list.map(fn(pattern) { #(pattern, clause.body) })
           })
-        let matches_error =
-          list.any(patterns, fn(pattern) {
-            case pattern {
-              glance.PatternVariant(_, _, "Error", _, _) -> True
-              _ -> False
-            }
-          })
-        list.filter_map(patterns, fn(pattern) {
+        let matches_error = list.any(arms, fn(arm) { is_error_pattern(arm.0) })
+        arms
+        |> list.filter(fn(arm) {
+          case arm.1, subject {
+            glance.Variable(_, name), Some(subject) -> name != subject
+            _, _ -> True
+          }
+        })
+        |> list.map(fn(arm) { arm.0 })
+        |> list.filter_map(fn(pattern) {
           case pattern {
             glance.PatternVariant(
               location,
@@ -917,6 +958,15 @@ fn check_case(
       _ -> []
     }
   })
+}
+
+/// `Error(..)`, also when bound to a name with `as`.
+fn is_error_pattern(pattern: glance.Pattern) -> Bool {
+  case pattern {
+    glance.PatternVariant(_, _, "Error", _, _) -> True
+    glance.PatternAssignment(_, inner, _) -> is_error_pattern(inner)
+    _ -> False
+  }
 }
 
 fn arm_finding(
