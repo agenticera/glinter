@@ -11,8 +11,8 @@ import glinter/rule
 /// `bound` holds the names bound so far in the current function. With
 /// `drops`, the other ways to discard an error are checked too, and a name
 /// bound without an annotation is known by the value it is bound to, and
-/// `outer` holds the names bound outside each anonymous function being
-/// visited, so that its names go out of scope after it.
+/// `outer` holds the names bound outside each anonymous function and block
+/// being visited, so that its names go out of scope after it.
 type Context {
   Context(
     qualifiers: List(String),
@@ -205,7 +205,7 @@ fn schema(
             False -> check_expression(expression, span, context)
           }
           let context = case context.drops, expression {
-            True, glance.Fn(..) ->
+            True, glance.Fn(..) | True, glance.Block(..) ->
               Context(..context, outer: [context.bound, ..context.outer])
             _, _ -> context
           }
@@ -215,10 +215,10 @@ fn schema(
       |> rule.with_expression_exit_visitor(
         visitor: fn(expression, _span, context) {
           case expression, context.outer {
-            glance.Fn(..), [bound, ..outer] if context.drops -> #(
-              [],
-              Context(..context, bound: bound, outer: outer),
-            )
+            glance.Fn(..), [bound, ..outer]
+            | glance.Block(..), [bound, ..outer]
+              if context.drops
+            -> #([], Context(..context, bound: bound, outer: outer))
             _, _ -> #([], context)
           }
         },

@@ -729,6 +729,17 @@ pub fn c(items: List(Dynamic)) -> Int {
     Error(_) -> 0
   }
 }
+
+pub fn d(item: Dynamic) -> Int {
+  let _ = {
+    let fallback = decode.run(item, decode.int)
+    fallback
+  }
+  case fallback {
+    Ok(n) -> n
+    Error(_) -> 0
+  }
+}
 "
   let assert [] = dropped_lines(source)
 }
