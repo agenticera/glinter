@@ -13,7 +13,21 @@ pub fn detects_unqualified_function_import_test() {
   let assert True = result.rule == "unqualified_import"
   let assert True =
     result.message
-    == "Function 'map' is imported unqualified from 'gleam/list', use qualified access instead"
+    == "Function or constant 'map' is imported unqualified from 'gleam/list', use qualified access instead"
+}
+
+pub fn does_not_call_an_unqualified_constant_a_function_test() {
+  let results =
+    test_helpers.lint_string_rule(
+      "import my_app/config.{timeout}
+
+pub fn wait() { timeout }",
+      unqualified_import.rule(),
+    )
+  let assert [result] = results
+  let assert True =
+    result.message
+    == "Function or constant 'timeout' is imported unqualified from 'my_app/config', use qualified access instead"
 }
 
 pub fn detects_multiple_unqualified_function_imports_test() {
@@ -73,5 +87,5 @@ pub fn mixed_constructors_and_functions_test() {
   let assert [result] = results
   let assert True =
     result.message
-    == "Function 'unwrap' is imported unqualified from 'gleam/option', use qualified access instead"
+    == "Function or constant 'unwrap' is imported unqualified from 'gleam/option', use qualified access instead"
 }
