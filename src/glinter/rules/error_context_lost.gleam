@@ -7,33 +7,48 @@ import glinter/rule
 
 /// The names gleam/result's map_error and replace_error can be called by in
 /// this module: module qualifiers (`result`, or an import alias) and
-/// unqualified names. With `signatures`, replace_error is checked too.
+/// unqualified names. With `signatures`, replace_error is checked too, and
+/// `bound` holds the names bound so far in the current function, with their
+/// annotation when they have exactly one.
 type Context {
   Context(
     qualifiers: List(String),
     unqualified: List(String),
     unqualified_replace_error: List(String),
     signatures: Option(Signatures),
+    bound: Dict(String, Option(glance.Type)),
   )
 }
 
-/// What tells the error type of a call: the functions of the module being
-/// checked, the modules it imports (by qualifier and by unqualified name),
-/// and the parsed modules the caller supplied, by module path.
+/// What tells the error type of a call: the checked module (with its
+/// private functions), its unqualified value imports, and the other
+/// modules, by module path.
 type Signatures {
   Signatures(
-    local: glance.Module,
-    imported: Dict(String, String),
+    local: Interface,
     unqualified: Dict(String, #(String, String)),
-    modules: Dict(String, glance.Module),
+    modules: Dict(String, Interface),
+  )
+}
+
+/// What the rule reads from a module: the return annotation of each
+/// function, its parameterless type aliases, and its imports, which name
+/// the modules of the types those mention.
+type Interface {
+  Interface(
+    functions: Dict(String, glance.Type),
+    aliases: Dict(String, glance.Type),
+    imported: Dict(String, String),
+    unqualified_types: Dict(String, #(String, String)),
   )
 }
 
 /// What is known about the error type of a Result expression.
 type ErrorType {
   NilError
-  /// An error type other than Nil, returned by the function named.
-  InformativeError(function: String)
+  /// An error type other than Nil. `source` says where it comes from, as
+  /// in "that decode.run returns" or "in r".
+  InformativeError(source: String)
   UnknownError
 }
 
@@ -51,32 +66,33 @@ pub fn named(name name: String) -> rule.Rule {
 /// Build the rule under a name the caller chooses, and also report
 /// `result.replace_error` calls that discard an error:
 ///
-/// - `replace_error(Nil)` always: it either discards an error that is not
-///   Nil, or does nothing. It is not reported when the replaced error is
-///   known to be Nil.
+/// - `replace_error(Nil)`, unless the replaced error is known to be Nil: it
+///   either discards an error that is not Nil, or does nothing.
 /// - `replace_error` with any other value when the replaced error is known
 ///   not to be Nil.
 ///
 /// The replaced error is known from the return annotation of the function
-/// that produced it, through `result.map` and `result.try`. Functions of the
-/// checked module are always known. Functions of other modules are known
-/// when `modules` holds that module, keyed by module path (for example
+/// that produced it, through `result.map` and `result.try`, or from the
+/// annotation of a parameter or variable. Functions of the checked module
+/// are always known. Public functions of other modules are known when
+/// `modules` holds that module, keyed by module path (for example
 /// `"gleam/dynamic/decode"`); pass the project's modules and its
-/// dependencies' modules.
+/// dependencies' modules. Only their signatures and type aliases are kept.
 pub fn named_with_replace_error(
   name name: String,
   modules modules: Dict(String, glance.Module),
 ) -> rule.Rule {
+  let interfaces =
+    dict.map_values(modules, fn(_, module) { interface(module, True) })
   rule.module_rule_from_fn(
     name: name,
     default_severity: rule.Warning,
     run: fn(module, source) {
       let signatures =
         Signatures(
-          local: module,
-          imported: imported_modules(module),
+          local: interface(module, False),
           unqualified: unqualified_values(module),
-          modules: modules,
+          modules: interfaces,
         )
       rule.visit_module(
         module: module,
@@ -91,19 +107,41 @@ fn schema(
   name name: String,
   signatures signatures: Option(Signatures),
 ) -> rule.ModuleRuleSchema(Context) {
-  rule.new_with_context(
-    name: name,
-    initial: Context(
-      qualifiers: ["result"],
-      unqualified: [],
-      unqualified_replace_error: [],
-      signatures: signatures,
-    ),
-  )
-  |> rule.with_import_visitor(visitor: track_import)
-  |> rule.with_expression_enter_visitor(visitor: fn(expression, span, context) {
-    #(check_expression(expression, span, context), context)
-  })
+  let schema =
+    rule.new_with_context(
+      name: name,
+      initial: Context(
+        qualifiers: ["result"],
+        unqualified: [],
+        unqualified_replace_error: [],
+        signatures: signatures,
+        bound: dict.new(),
+      ),
+    )
+    |> rule.with_import_visitor(visitor: track_import)
+  case signatures {
+    None ->
+      schema
+      |> rule.with_expression_enter_visitor(
+        visitor: fn(expression, span, context) {
+          #(check_expression(expression, span, context), context)
+        },
+      )
+    Some(_) ->
+      schema
+      |> rule.with_function_visitor(visitor: fn(definition, _span, context) {
+        #([], Context(..context, bound: parameters(definition.definition)))
+      })
+      |> rule.with_statement_visitor(visitor: fn(statement, context) {
+        #([], bind_statement(statement, context))
+      })
+      |> rule.with_expression_enter_visitor(
+        visitor: fn(expression, span, context) {
+          let context = bind_expression(expression, context)
+          #(check_expression(expression, span, context), context)
+        },
+      )
+  }
 }
 
 /// Imports are visited before any expression, so the context holds every
@@ -256,7 +294,7 @@ fn check_replace_error_call(
     Some(signatures), True ->
       case replace_error_arguments(args) {
         Ok(#(input, error)) ->
-          check_replacement(Some(input), error, span, signatures)
+          check_replacement(Some(input), error, span, signatures, context)
         Error(Nil) -> []
       }
     _, _ -> []
@@ -273,7 +311,13 @@ fn check_replace_error_pipe(
 ) -> List(rule.RuleError) {
   case context.signatures, is_replace_error(function, context), args {
     Some(signatures), True, [argument] ->
-      check_replacement(Some(input), field_item(argument), span, signatures)
+      check_replacement(
+        Some(input),
+        field_item(argument),
+        span,
+        signatures,
+        context,
+      )
     _, _, _ -> []
   }
 }
@@ -288,7 +332,7 @@ fn check_replace_error_capture(
 ) -> List(rule.RuleError) {
   case context.signatures, is_replace_error(function, context), before, after {
     Some(signatures), True, [], [argument] ->
-      check_replacement(None, field_item(argument), span, signatures)
+      check_replacement(None, field_item(argument), span, signatures, context)
     _, _, _, _ -> []
   }
 }
@@ -325,9 +369,10 @@ fn check_replacement(
   error: glance.Expression,
   span: glance.Span,
   signatures: Signatures,
+  context: Context,
 ) -> List(rule.RuleError) {
   let replaced = case input {
-    Some(input) -> error_type(input, signatures, 0)
+    Some(input) -> error_type(input, signatures, context.bound, 0)
     None -> UnknownError
   }
   let replaced_with_nil = case error {
@@ -335,11 +380,11 @@ fn check_replacement(
     _ -> False
   }
   case replaced, replaced_with_nil {
-    InformativeError(function), _ -> [
+    InformativeError(source), _ -> [
       rule.error(
-        message: "result.replace_error discards the error that "
-          <> function
-          <> " returns: consider wrapping it instead",
+        message: "result.replace_error discards the error "
+          <> source
+          <> ": consider wrapping it instead",
         details: "Discarding the original error loses context for debugging and error handling.",
         location: span,
       ),
@@ -355,23 +400,150 @@ fn check_replacement(
   }
 }
 
-// --- Error types from return annotations ------------------------------------
+// --- Names bound in the current function -------------------------------------
 
-/// The deepest chain of `result.map` and `result.try` calls followed.
+/// A name bound in the current function hides a module function or an
+/// import of the same name, so a call on it is not looked up. A name bound
+/// more than once has no single annotation.
+fn bind(
+  bound: Dict(String, Option(glance.Type)),
+  name: String,
+  annotation: Option(glance.Type),
+) -> Dict(String, Option(glance.Type)) {
+  case dict.has_key(bound, name) {
+    True -> dict.insert(bound, name, None)
+    False -> dict.insert(bound, name, annotation)
+  }
+}
+
+fn parameters(function: glance.Function) -> Dict(String, Option(glance.Type)) {
+  list.fold(function.parameters, dict.new(), fn(bound, parameter) {
+    case parameter.name {
+      glance.Named(name) -> bind(bound, name, parameter.type_)
+      glance.Discarded(_) -> bound
+    }
+  })
+}
+
+fn bind_statement(statement: glance.Statement, context: Context) -> Context {
+  let bound = case statement {
+    glance.Assignment(pattern: glance.PatternVariable(_, name), annotation:, ..) ->
+      bind(context.bound, name, annotation)
+    glance.Assignment(pattern:, ..) -> bind_pattern(context.bound, pattern)
+    glance.Use(patterns:, ..) ->
+      list.fold(patterns, context.bound, fn(bound, use_pattern) {
+        case use_pattern.pattern {
+          glance.PatternVariable(_, name) ->
+            bind(bound, name, use_pattern.annotation)
+          pattern -> bind_pattern(bound, pattern)
+        }
+      })
+    _ -> context.bound
+  }
+  Context(..context, bound: bound)
+}
+
+fn bind_expression(expression: glance.Expression, context: Context) -> Context {
+  case context.signatures, expression {
+    Some(_), glance.Fn(_, arguments, _, _) ->
+      Context(
+        ..context,
+        bound: list.fold(arguments, context.bound, fn(bound, argument) {
+          case argument.name {
+            glance.Named(name) -> bind(bound, name, argument.type_)
+            glance.Discarded(_) -> bound
+          }
+        }),
+      )
+    Some(_), glance.Case(_, _, clauses) ->
+      Context(
+        ..context,
+        bound: list.fold(clauses, context.bound, fn(bound, clause) {
+          clause.patterns
+          |> list.flatten
+          |> list.fold(bound, bind_pattern)
+        }),
+      )
+    _, _ -> context
+  }
+}
+
+/// Bind every name a pattern binds, with no annotation.
+fn bind_pattern(
+  bound: Dict(String, Option(glance.Type)),
+  pattern: glance.Pattern,
+) -> Dict(String, Option(glance.Type)) {
+  case pattern {
+    glance.PatternVariable(_, name) -> bind(bound, name, None)
+    glance.PatternAssignment(_, inner, name) ->
+      bind_pattern(bind(bound, name, None), inner)
+    glance.PatternTuple(_, elements) -> list.fold(elements, bound, bind_pattern)
+    glance.PatternList(_, elements, tail) -> {
+      let bound = list.fold(elements, bound, bind_pattern)
+      case tail {
+        Some(tail) -> bind_pattern(bound, tail)
+        None -> bound
+      }
+    }
+    glance.PatternConcatenate(_, _, prefix_name, rest_name) -> {
+      let bound = case prefix_name {
+        Some(glance.Named(name)) -> bind(bound, name, None)
+        _ -> bound
+      }
+      case rest_name {
+        glance.Named(name) -> bind(bound, name, None)
+        glance.Discarded(_) -> bound
+      }
+    }
+    glance.PatternBitString(_, segments) ->
+      list.fold(segments, bound, fn(bound, segment) {
+        bind_pattern(bound, segment.0)
+      })
+    glance.PatternVariant(_, _, _, arguments, _) ->
+      list.fold(arguments, bound, fn(bound, argument) {
+        case argument {
+          glance.LabelledField(_, _, item) | glance.UnlabelledField(item) ->
+            bind_pattern(bound, item)
+          glance.ShorthandField(label, _) -> bind(bound, label, None)
+        }
+      })
+    glance.PatternInt(..)
+    | glance.PatternFloat(..)
+    | glance.PatternString(..)
+    | glance.PatternDiscard(..) -> bound
+  }
+}
+
+// --- Error types from annotations ------------------------------------------
+
+/// The deepest chain of `result.map` and `result.try` calls, or of type
+/// aliases, followed.
 const max_depth = 32
 
 /// The error type of a Result expression: a call, or a pipe into a call,
 /// whose function has a return annotation; `result.map` and `result.try`
-/// keep the error type of their input.
+/// keep the error type of their input; or a name bound with an annotation.
 fn error_type(
   expression: glance.Expression,
   signatures: Signatures,
+  bound: Dict(String, Option(glance.Type)),
   depth: Int,
 ) -> ErrorType {
   case depth > max_depth, expression {
     True, _ -> UnknownError
+    False, glance.Variable(_, name) ->
+      case dict.get(bound, name) {
+        Ok(Some(annotation)) ->
+          annotated_error(
+            annotation,
+            signatures.local,
+            "in " <> name,
+            signatures,
+          )
+        _ -> UnknownError
+      }
     False, glance.Call(_, function, args) ->
-      call_error_type(function, unlabelled(args), signatures, depth)
+      call_error_type(function, unlabelled(args), signatures, bound, depth)
     False,
       glance.BinaryOperator(
         _,
@@ -379,9 +551,16 @@ fn error_type(
         input,
         glance.Call(_, function, args),
       )
-    -> call_error_type(function, [input, ..unlabelled(args)], signatures, depth)
+    ->
+      call_error_type(
+        function,
+        [input, ..unlabelled(args)],
+        signatures,
+        bound,
+        depth,
+      )
     False, glance.BinaryOperator(_, glance.Pipe, input, function) ->
-      call_error_type(function, [input], signatures, depth)
+      call_error_type(function, [input], signatures, bound, depth)
     False, _ -> UnknownError
   }
 }
@@ -401,21 +580,37 @@ fn call_error_type(
   function: glance.Expression,
   args: List(glance.Expression),
   signatures: Signatures,
+  bound: Dict(String, Option(glance.Type)),
   depth: Int,
 ) -> ErrorType {
-  case resolve(function, signatures) {
+  case resolve(function, signatures, bound) {
     ResultFunction(name) if name == "map" || name == "try" ->
       case args {
-        [input, ..] -> error_type(input, signatures, depth + 1)
+        [input, ..] -> error_type(input, signatures, bound, depth + 1)
         [] -> UnknownError
       }
-    Annotated(glance.Function(return: Some(return), ..), module) ->
-      case result_error(return, module.type_aliases, 0) {
-        Some(error) ->
-          classify(error, module.type_aliases, display(function), 0)
-        None -> UnknownError
-      }
-    ResultFunction(_) | Annotated(..) | Unresolved -> UnknownError
+    Annotated(return, interface) ->
+      annotated_error(
+        return,
+        interface,
+        "that " <> display(function) <> " returns",
+        signatures,
+      )
+    ResultFunction(_) | Unresolved -> UnknownError
+  }
+}
+
+/// The error type of a Result type written in `interface`'s module.
+fn annotated_error(
+  annotation: glance.Type,
+  interface: Interface,
+  source: String,
+  signatures: Signatures,
+) -> ErrorType {
+  case result_error(annotation, interface, signatures, 0) {
+    Some(#(error, interface)) ->
+      classify(error, interface, source, signatures, 0)
+    None -> UnknownError
   }
 }
 
@@ -424,22 +619,32 @@ type Resolved {
   /// A function of gleam/result, known by name without its source.
   ResultFunction(name: String)
   /// A function of the checked module, or a public function of an imported
-  /// module in `signatures.modules`, with the module that defines it.
-  Annotated(function: glance.Function, module: glance.Module)
+  /// module in `signatures.modules`: its return annotation, and the module
+  /// it is written in.
+  Annotated(return: glance.Type, interface: Interface)
   Unresolved
 }
 
-fn resolve(function: glance.Expression, signatures: Signatures) -> Resolved {
+fn resolve(
+  function: glance.Expression,
+  signatures: Signatures,
+  bound: Dict(String, Option(glance.Type)),
+) -> Resolved {
   let target = case function {
     glance.FieldAccess(_, glance.Variable(_, qualifier), name) ->
-      case dict.get(signatures.imported, qualifier) {
-        Ok(path) -> Ok(#(Some(path), name))
-        Error(Nil) -> Error(Nil)
+      case dict.has_key(bound, qualifier) {
+        True -> Error(Nil)
+        False ->
+          case dict.get(signatures.local.imported, qualifier) {
+            Ok(path) -> Ok(#(Some(path), name))
+            Error(Nil) -> Error(Nil)
+          }
       }
     glance.Variable(_, name) ->
-      case dict.get(signatures.unqualified, name) {
-        Ok(#(path, original)) -> Ok(#(Some(path), original))
-        Error(Nil) -> Ok(#(None, name))
+      case dict.has_key(bound, name), dict.get(signatures.unqualified, name) {
+        True, _ -> Error(Nil)
+        False, Ok(#(path, original)) -> Ok(#(Some(path), original))
+        False, Error(Nil) -> Ok(#(None, name))
       }
     _ -> Error(Nil)
   }
@@ -447,51 +652,98 @@ fn resolve(function: glance.Expression, signatures: Signatures) -> Resolved {
     Ok(#(Some("gleam/result"), name)) -> ResultFunction(name)
     Ok(#(Some(path), name)) ->
       case dict.get(signatures.modules, path) {
-        Ok(module) -> annotated(module, name, True)
+        Ok(interface) -> annotated(interface, name)
         Error(Nil) -> Unresolved
       }
-    Ok(#(None, name)) -> annotated(signatures.local, name, False)
+    Ok(#(None, name)) -> annotated(signatures.local, name)
     Error(Nil) -> Unresolved
   }
 }
 
-fn annotated(
-  module: glance.Module,
-  name: String,
-  public_only: Bool,
-) -> Resolved {
-  case find_function(module, name, public_only) {
-    Ok(function) -> Annotated(function, module)
+fn annotated(interface: Interface, name: String) -> Resolved {
+  case dict.get(interface.functions, name) {
+    Ok(return) -> Annotated(return, interface)
     Error(Nil) -> Unresolved
   }
 }
 
-fn find_function(
-  module: glance.Module,
+/// The module a type written in `interface`'s module names, and the name
+/// it has there: `Name` (an alias of the module, or an unqualified type
+/// import), or `module.Name`. Prelude types such as Nil and Result are in
+/// the module `gleam`.
+fn type_origin(
+  module: Option(String),
   name: String,
-  public_only: Bool,
-) -> Result(glance.Function, Nil) {
-  module.functions
-  |> list.map(fn(definition) { definition.definition })
-  |> list.find(fn(function) {
-    function.name == name
-    && { !public_only || function.publicity == glance.Public }
-  })
+  interface: Interface,
+) -> Result(#(String, String), Nil) {
+  case module {
+    Some(qualifier) ->
+      case dict.get(interface.imported, qualifier) {
+        Ok(path) -> Ok(#(path, name))
+        Error(Nil) -> Error(Nil)
+      }
+    None ->
+      case dict.get(interface.unqualified_types, name) {
+        Ok(origin) -> Ok(origin)
+        Error(Nil) -> Ok(#("gleam", name))
+      }
+  }
 }
 
-/// The error type of a return type that is a Result, directly or through a
-/// type alias of the module that defines the function.
+/// The alias that a parameterless type names, and the module it is
+/// written in: an alias of `interface`'s module, or of an imported module
+/// in `signatures.modules`.
+fn alias(
+  module: Option(String),
+  name: String,
+  interface: Interface,
+  signatures: Signatures,
+) -> Result(#(glance.Type, Interface), Nil) {
+  case module, dict.get(interface.aliases, name) {
+    None, Ok(aliased) -> Ok(#(aliased, interface))
+    _, _ ->
+      case type_origin(module, name, interface) {
+        Ok(#(path, original)) ->
+          case dict.get(signatures.modules, path) {
+            Ok(other) ->
+              dict.get(other.aliases, original)
+              |> result_with(other)
+            Error(Nil) -> Error(Nil)
+          }
+        Error(Nil) -> Error(Nil)
+      }
+  }
+}
+
+fn result_with(
+  found: Result(glance.Type, Nil),
+  interface: Interface,
+) -> Result(#(glance.Type, Interface), Nil) {
+  case found {
+    Ok(aliased) -> Ok(#(aliased, interface))
+    Error(Nil) -> Error(Nil)
+  }
+}
+
+/// The error type of a return type that is a Result, directly or through
+/// parameterless type aliases, with the module it is written in.
 fn result_error(
   return: glance.Type,
-  aliases: List(glance.Definition(glance.TypeAlias)),
+  interface: Interface,
+  signatures: Signatures,
   depth: Int,
-) -> Option(glance.Type) {
+) -> Option(#(glance.Type, Interface)) {
   case depth > max_depth, return {
     True, _ -> None
-    False, glance.NamedType(_, "Result", None, [_, error]) -> Some(error)
-    False, glance.NamedType(_, name, None, []) ->
-      case find_alias(aliases, name) {
-        Ok(aliased) -> result_error(aliased, aliases, depth + 1)
+    False, glance.NamedType(_, "Result", module, [_, error]) ->
+      case type_origin(module, "Result", interface) {
+        Ok(#("gleam", "Result")) -> Some(#(error, interface))
+        _ -> None
+      }
+    False, glance.NamedType(_, name, module, []) ->
+      case alias(module, name, interface, signatures) {
+        Ok(#(aliased, other)) ->
+          result_error(aliased, other, signatures, depth + 1)
         Error(Nil) -> None
       }
     False, _ -> None
@@ -500,41 +752,25 @@ fn result_error(
 
 fn classify(
   error: glance.Type,
-  aliases: List(glance.Definition(glance.TypeAlias)),
-  function: String,
+  interface: Interface,
+  source: String,
+  signatures: Signatures,
   depth: Int,
 ) -> ErrorType {
   case depth > max_depth, error {
     True, _ -> UnknownError
-    False, glance.NamedType(_, "Nil", None, []) -> NilError
     False, glance.VariableType(..) | False, glance.HoleType(..) -> UnknownError
-    False, glance.NamedType(_, name, None, []) ->
-      case find_alias(aliases, name) {
-        Ok(aliased) -> classify(aliased, aliases, function, depth + 1)
-        Error(Nil) -> InformativeError(function)
+    False, glance.NamedType(_, name, module, []) ->
+      case alias(module, name, interface, signatures) {
+        Ok(#(aliased, other)) ->
+          classify(aliased, other, source, signatures, depth + 1)
+        Error(Nil) ->
+          case type_origin(module, name, interface) {
+            Ok(#("gleam", "Nil")) -> NilError
+            _ -> InformativeError(source)
+          }
       }
-    False, _ -> InformativeError(function)
-  }
-}
-
-/// The type a parameterless type alias of the module stands for.
-fn find_alias(
-  aliases: List(glance.Definition(glance.TypeAlias)),
-  name: String,
-) -> Result(glance.Type, Nil) {
-  aliases
-  |> list.find(fn(definition) {
-    definition.definition.name == name && definition.definition.parameters == []
-  })
-  |> map_alias
-}
-
-fn map_alias(
-  found: Result(glance.Definition(glance.TypeAlias), Nil),
-) -> Result(glance.Type, Nil) {
-  case found {
-    Ok(definition) -> Ok(definition.definition.aliased)
-    Error(Nil) -> Error(Nil)
+    False, _ -> InformativeError(source)
   }
 }
 
@@ -548,27 +784,64 @@ fn display(function: glance.Expression) -> String {
   }
 }
 
-/// Each module the checked module imports, by the qualifier it is used by:
-/// its alias, or the last segment of its path.
-fn imported_modules(module: glance.Module) -> Dict(String, String) {
-  list.fold(module.imports, dict.new(), fn(imported, definition) {
-    let import_ = definition.definition
-    let qualifier = case import_.alias {
-      Some(glance.Named(alias)) -> Ok(alias)
-      Some(glance.Discarded(_)) -> Error(Nil)
-      None -> last_segment(import_.module)
-    }
-    case qualifier {
-      Ok(qualifier) -> dict.insert(imported, qualifier, import_.module)
-      Error(Nil) -> imported
-    }
-  })
+// --- Module interfaces -------------------------------------------------------
+
+/// The interface of a module: the return annotations of its functions
+/// (only public ones when `public_only`), its parameterless type aliases,
+/// and its imports.
+fn interface(module: glance.Module, public_only: Bool) -> Interface {
+  Interface(
+    functions: list.fold(
+      module.functions,
+      dict.new(),
+      fn(functions, definition) {
+        let function = definition.definition
+        case
+          function.return,
+          !public_only || function.publicity == glance.Public
+        {
+          Some(return), True -> dict.insert(functions, function.name, return)
+          _, _ -> functions
+        }
+      },
+    ),
+    aliases: list.fold(module.type_aliases, dict.new(), fn(aliases, definition) {
+      let alias = definition.definition
+      case alias.parameters {
+        [] -> dict.insert(aliases, alias.name, alias.aliased)
+        _ -> aliases
+      }
+    }),
+    imported: imported_modules(module),
+    unqualified_types: unqualified_imports(module, fn(import_) {
+      import_.unqualified_types
+    }),
+  )
 }
 
-fn last_segment(path: String) -> Result(String, Nil) {
-  path
-  |> string.split("/")
-  |> list.last
+/// Each module the module imports, by the qualifier it is used by: its
+/// alias, or the last segment of its path. The prelude module `gleam` is
+/// always known by its name.
+fn imported_modules(module: glance.Module) -> Dict(String, String) {
+  list.fold(
+    module.imports,
+    dict.from_list([#("gleam", "gleam")]),
+    fn(imported, definition) {
+      let import_ = definition.definition
+      let qualifier = case import_.alias {
+        Some(glance.Named(alias)) -> Ok(alias)
+        Some(glance.Discarded(_)) -> Error(Nil)
+        None ->
+          import_.module
+          |> string.split("/")
+          |> list.last
+      }
+      case qualifier {
+        Ok(qualifier) -> dict.insert(imported, qualifier, import_.module)
+        Error(Nil) -> imported
+      }
+    },
+  )
 }
 
 /// Each unqualified value import, by the name it is used by, with its
@@ -576,14 +849,21 @@ fn last_segment(path: String) -> Result(String, Nil) {
 fn unqualified_values(
   module: glance.Module,
 ) -> Dict(String, #(String, String)) {
-  list.fold(module.imports, dict.new(), fn(values, definition) {
+  unqualified_imports(module, fn(import_) { import_.unqualified_values })
+}
+
+fn unqualified_imports(
+  module: glance.Module,
+  names: fn(glance.Import) -> List(glance.UnqualifiedImport),
+) -> Dict(String, #(String, String)) {
+  list.fold(module.imports, dict.new(), fn(found, definition) {
     let import_ = definition.definition
-    list.fold(import_.unqualified_values, values, fn(values, value) {
+    list.fold(names(import_), found, fn(found, value) {
       let local = case value.alias {
         Some(alias) -> alias
         None -> value.name
       }
-      dict.insert(values, local, #(import_.module, value.name))
+      dict.insert(found, local, #(import_.module, value.name))
     })
   })
 }

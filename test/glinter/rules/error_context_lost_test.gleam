@@ -191,7 +191,7 @@ pub fn replace_error_with_a_value_is_accepted_when_the_error_is_not_known_test()
 import app/store
 import other/module
 
-pub fn a(r: Result(Int, Error)) -> Result(Int, Failure) {
+pub fn a(r) -> Result(Int, Failure) {
   r |> result.replace_error(Failure)
 }
 
@@ -292,4 +292,158 @@ pub fn a(r: Result(Int, Error)) -> Result(Int, Failure) {
 }
 "
   let assert [4] = replace_error_lines(source)
+}
+
+pub fn replace_error_reads_annotations_of_parameters_and_variables_test() {
+  let source =
+    "import gleam/result
+
+pub fn a(r: Result(Int, Error)) -> Result(Int, Failure) {
+  r |> result.replace_error(Failure)
+}
+
+pub fn b(r: Result(Int, Nil)) -> Result(Int, Nil) {
+  r |> result.replace_error(Nil)
+}
+
+pub fn c(text: String) -> Result(Int, Failure) {
+  let parsed: Result(Int, Error) = parse(text)
+  let callback = fn(value: Result(Int, Error)) {
+    value |> result.replace_error(Failure)
+  }
+  callback(parsed) |> result.replace_error(Failure)
+  parsed |> result.replace_error(Failure)
+}
+"
+  let assert [finding_a, finding_c, finding_d] =
+    runner.check(
+      files: [
+        runner.source_file_from_path(path: "src/app.gleam", source: source),
+      ],
+      rules: [replace_error_rule()],
+      policy: Policy(rules: dict.new(), suppressions: suppression.Lenient),
+    ).findings
+  let assert True = finding_a.line == 4
+  let assert True =
+    finding_a.message
+    == "result.replace_error discards the error in r: consider wrapping it instead"
+  let assert True = finding_c.line == 14
+  let assert True = finding_d.line == 17
+}
+
+pub fn replace_error_does_not_look_up_a_shadowed_name_test() {
+  let source =
+    "import gleam/dynamic/decode
+import gleam/result
+
+pub fn a(text: String, decode: fn(String) -> Result(Int, Nil)) {
+  decode(text) |> result.replace_error(Failure)
+}
+
+pub fn b(text: String, parse: fn(String) -> Result(Int, Nil)) {
+  parse(text) |> result.replace_error(Failure)
+}
+
+pub fn c(text: String) {
+  let parse = fn(text) { Ok(text) }
+  parse(text) |> result.replace_error(Failure)
+}
+
+pub fn d(text: String) {
+  case lookup(text) {
+    #(parse, _) -> parse(text) |> result.replace_error(Failure)
+  }
+}
+
+pub fn e(data: Dynamic) {
+  use decode <- with_decoder
+  decode.run(data) |> result.replace_error(Failure)
+}
+
+fn parse(text: String) -> Result(Int, ParseError) {
+  todo
+}
+"
+  let assert [] = replace_error_lines(source)
+}
+
+pub fn replace_error_follows_type_aliases_across_modules_test() {
+  let assert Ok(store) =
+    glance.module(
+      "import gleam
+import app/types.{type Missing}
+import app/types as t
+pub fn find(key: String) -> Result(String, Missing) { todo }
+pub fn lookup(key: String) -> Result(String, t.Missing) { todo }
+pub fn get(key: String) -> Result(String, gleam.Nil) { todo }
+pub fn load(key: String) -> types.Loaded { todo }
+pub fn fail(key: String) -> Result(String, t.StoreError) { todo }",
+    )
+  let assert Ok(types) =
+    glance.module(
+      "pub type Missing = Nil
+pub type Loaded = Result(String, StoreError)
+pub type StoreError { StoreError }",
+    )
+  let rule =
+    error_context_lost.named_with_replace_error(
+      name: "keep_cause",
+      modules: dict.from_list([#("app/store", store), #("app/types", types)]),
+    )
+  let source =
+    "import gleam/result
+import app/store
+
+pub fn a(key: String) {
+  store.find(key) |> result.replace_error(Failure)
+}
+
+pub fn b(key: String) {
+  store.lookup(key) |> result.replace_error(Failure)
+}
+
+pub fn c(key: String) {
+  store.get(key) |> result.replace_error(Failure)
+}
+
+pub fn d(key: String) {
+  store.load(key) |> result.replace_error(Failure)
+}
+
+pub fn e(key: String) {
+  store.fail(key) |> result.replace_error(Failure)
+}
+"
+  let assert [17, 21] =
+    runner.check(
+      files: [
+        runner.source_file_from_path(path: "src/app.gleam", source: source),
+      ],
+      rules: [rule],
+      policy: Policy(rules: dict.new(), suppressions: suppression.Lenient),
+    ).findings
+    |> list.map(fn(finding) { finding.line })
+}
+
+pub fn replace_error_accepts_labelled_arguments_and_unqualified_result_functions_test() {
+  let source =
+    "import gleam/dynamic/decode
+import gleam/result.{map, try}
+
+pub fn a(data: Dynamic) {
+  result.replace_error(error: Failure, result: decode.run(data, decode.int))
+}
+
+pub fn b(data: Dynamic) {
+  result.replace_error(decode.run(data, decode.int), error: Failure)
+}
+
+pub fn c(data: Dynamic) {
+  decode.run(data, decode.int)
+  |> map(fn(n) { n + 1 })
+  |> try(check)
+  |> result.replace_error(Failure)
+}
+"
+  let assert [5, 9, 13] = replace_error_lines(source)
 }
