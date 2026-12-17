@@ -518,6 +518,13 @@ pub fn e(r: Result(Int, PortError)) -> Int {
   }
 }
 
+pub fn g(data: Dynamic) -> Int {
+  case decode.run(data, decode.int) {
+    Ok(n) -> n
+    Error(..) -> 0
+  }
+}
+
 pub fn f(r, data: Dynamic) -> Int {
   case r, decode.run(data, decode.int) {
     Ok(a), Ok(b) -> a + b
@@ -526,7 +533,7 @@ pub fn f(r, data: Dynamic) -> Int {
   }
 }
 "
-  let assert [7, 15, 22, 44] = dropped_lines(source)
+  let assert [7, 15, 22, 43, 51] = dropped_lines(source)
 }
 
 pub fn error_arm_names_the_error_test() {
