@@ -447,3 +447,250 @@ pub fn c(data: Dynamic) {
 "
   let assert [5, 9, 13] = replace_error_lines(source)
 }
+
+// --- Other ways to discard an error ----------------------------------------
+
+fn dropped_rule() -> rule.Rule {
+  let assert Ok(result) =
+    glance.module(
+      "pub fn try_recover(result: Result(a, e), with fun: fn(e) -> Result(a, f)) -> Result(a, f) { todo }
+pub fn map_error(over result: Result(a, e), with fun: fn(e) -> f) -> Result(a, f) { todo }",
+    )
+  error_context_lost.named_with_dropped_errors(
+    name: "keep_cause",
+    modules: dict.insert(dependency_modules(), "gleam/result", result),
+  )
+}
+
+fn dropped(source: String) -> List(#(Int, String)) {
+  runner.check(
+    files: [runner.source_file_from_path(path: "src/app.gleam", source: source)],
+    rules: [dropped_rule()],
+    policy: Policy(rules: dict.new(), suppressions: suppression.Lenient),
+  ).findings
+  |> list.map(fn(finding) { #(finding.line, finding.message) })
+}
+
+fn dropped_lines(source: String) -> List(Int) {
+  dropped(source) |> list.map(fn(finding) { finding.0 })
+}
+
+pub fn error_arm_is_reported_when_the_error_is_informative_test() {
+  let source =
+    "import gleam/dynamic/decode
+import gleam/int
+
+pub fn a(data: Dynamic) -> Int {
+  case decode.run(data, decode.int) {
+    Ok(n) -> n
+    Error(_) -> 0
+  }
+}
+
+pub fn b(data: Dynamic) -> Int {
+  let decoded = decode.run(data, decode.int)
+  case decoded {
+    Ok(n) -> n
+    Error(_ignored) -> 0
+  }
+}
+
+pub fn c(r: Result(Int, PortError)) -> Int {
+  case r {
+    Ok(n) -> n
+    _ -> 0
+  }
+}
+
+pub fn d(text: String) -> Int {
+  case int.parse(text) {
+    Ok(n) -> n
+    Error(_) -> 0
+  }
+}
+
+pub fn e(r: Result(Int, PortError)) -> Int {
+  case r {
+    Error(OutOfRange(..)) -> 1
+    _ -> 0
+  }
+}
+
+pub fn f(r, data: Dynamic) -> Int {
+  case r, decode.run(data, decode.int) {
+    Ok(a), Ok(b) -> a + b
+    Error(_), _ -> 0
+    _, Error(_) -> 1
+  }
+}
+"
+  let assert [7, 15, 22, 44] = dropped_lines(source)
+}
+
+pub fn error_arm_names_the_error_test() {
+  let source =
+    "import gleam/dynamic/decode
+
+pub fn a(data: Dynamic) -> Int {
+  case decode.run(data, decode.int) {
+    Ok(n) -> n
+    Error(_) -> 0
+  }
+}
+"
+  let assert [
+    #(
+      6,
+      "Error(_) discards the error that decode.run returns: consider keeping it instead",
+    ),
+  ] = dropped(source)
+}
+
+pub fn discarding_functions_are_reported_when_the_error_is_informative_test() {
+  let source =
+    "import gleam/dynamic/decode
+import gleam/list
+import gleam/option
+import gleam/result as res
+
+pub fn a(data: Dynamic) -> Bool {
+  res.is_ok(decode.run(data, decode.int))
+}
+
+pub fn b(data: Dynamic) -> Bool {
+  decode.run(data, decode.int) |> res.is_error
+}
+
+pub fn c(data: Dynamic) -> Int {
+  decode.run(data, decode.int) |> res.unwrap(0)
+}
+
+pub fn d(data: Dynamic) -> Int {
+  decode.run(data, decode.int) |> res.lazy_unwrap(or: fn() { 0 })
+}
+
+pub fn e(data: Dynamic) {
+  decode.run(data, decode.int) |> option.from_result
+}
+
+pub fn f(items: List(Dynamic)) -> List(Int) {
+  list.filter_map(items, fn(item) { decode.run(item, decode.int) })
+}
+
+pub fn g(items: List(Dynamic)) {
+  items |> list.find_map(with: parse)
+}
+
+pub fn h(items: List(Dynamic)) {
+  list.filter_map(items, decode.run(_, decode.int))
+}
+
+pub fn i(data: Dynamic) -> Int {
+  decode.run(data, decode.int) |> res.unwrap(_, 0)
+}
+
+pub fn j(items: List(Dynamic)) -> List(Int) {
+  items |> list.filter_map(_, parse)
+}
+
+fn parse(item: Dynamic) -> Result(Int, PortError) {
+  todo
+}
+"
+  let assert [7, 11, 15, 19, 23, 27, 31, 35, 39, 43] = dropped_lines(source)
+}
+
+pub fn discarding_functions_accept_a_nil_or_unknown_error_test() {
+  let source =
+    "import gleam/dict
+import gleam/int
+import gleam/list
+import gleam/result
+
+pub fn a(text: String) -> Int {
+  int.parse(text) |> result.unwrap(0)
+}
+
+pub fn b(texts: List(String)) -> List(Int) {
+  list.filter_map(texts, int.parse)
+}
+
+pub fn c(texts: List(String)) -> List(Int) {
+  list.filter_map(texts, fn(text) { int.parse(text) })
+}
+
+pub fn d(r) -> Bool {
+  result.is_ok(r)
+}
+
+pub fn e(items: List(Dynamic)) -> List(Int) {
+  list.filter_map(items, fn(item) -> Result(Int, Nil) { todo })
+}
+
+pub fn f(items, decode) {
+  list.filter_map(items, decode)
+}
+
+pub fn g(data: Dynamic) -> Bool {
+  let decode = fn(x) { x }
+  result.is_ok(decode.run(data))
+}
+"
+  let assert [] = dropped_lines(source)
+}
+
+pub fn discarded_callback_parameter_is_reported_test() {
+  let source =
+    "import gleam/dynamic/decode
+import gleam/int
+import gleam/result
+
+fn with_ok(outcome: Result(a, e), otherwise: fn(e) -> b, next: fn(a) -> b) -> b {
+  todo
+}
+
+pub fn a(data: Dynamic) -> Int {
+  with_ok(decode.run(data, decode.int), fn(_) { 0 }, fn(n) { n })
+}
+
+pub fn b(data: Dynamic) -> Int {
+  decode.run(data, decode.int) |> with_ok(fn(_) { 0 }, fn(n) { n })
+}
+
+pub fn c(data: Dynamic) -> Result(Int, Nil) {
+  use _ <- result.try_recover(decode.run(data, decode.int))
+  Error(Nil)
+}
+
+pub fn d(text: String) -> Int {
+  with_ok(int.parse(text), fn(_) { 0 }, fn(n) { n })
+}
+
+pub fn e(data: Dynamic) -> Int {
+  with_ok(decode.run(data, decode.int), fn(error) { log(error) }, fn(_) { 0 })
+}
+
+pub fn f(data: Dynamic) -> Result(Int, Failure) {
+  result.map_error(decode.run(data, decode.int), fn(_) { Failure })
+}
+"
+  let assert [10, 14, 18, 31] = dropped_lines(source)
+}
+
+pub fn replace_error_rule_does_not_report_the_other_forms_test() {
+  let source =
+    "import gleam/dynamic/decode
+import gleam/result
+
+pub fn a(data: Dynamic) -> Int {
+  let decoded = decode.run(data, decode.int)
+  let _ = decoded |> result.replace_error(Failure)
+  case decode.run(data, decode.int) {
+    Ok(n) -> n
+    Error(_) -> result.unwrap(decode.run(data, decode.int), 0)
+  }
+}
+"
+  let assert [] = replace_error_lines(source)
+  let assert [6, 9, 9] = dropped_lines(source)
+}
