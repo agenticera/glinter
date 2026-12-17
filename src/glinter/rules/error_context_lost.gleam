@@ -104,8 +104,8 @@ pub fn named_with_replace_error(
 /// Build the rule as `named_with_replace_error` does, and also report the
 /// other ways to discard an error that is known not to be Nil:
 ///
-/// - a `case` arm whose pattern for a Result subject is `Error(_)`, or `_`
-///   when no arm of the case matches `Error`;
+/// - a `case` arm whose pattern for a Result subject is `Error(_)` or
+///   `Error(..)`, or `_` when no arm of the case matches `Error`;
 /// - `result.is_ok`, `result.is_error`, `result.unwrap`,
 ///   `result.lazy_unwrap` and `option.from_result` on such a Result, and
 ///   `list.filter_map` and `list.find_map` with a function that returns
@@ -906,7 +906,8 @@ fn callee(
   }
 }
 
-/// A `case` arm that matches a Result subject with `Error(_)`, or with `_`
+/// A `case` arm that matches a Result subject with `Error(_)` or
+/// `Error(..)`, or with `_`
 /// when no arm of the case matches `Error` there. An arm whose value is the
 /// subject variable itself passes the error on, and is not reported.
 fn check_case(
@@ -949,6 +950,8 @@ fn check_case(
               [glance.UnlabelledField(glance.PatternDiscard(..))],
               _,
             ) -> Ok(arm_finding("Error(_)", source, location))
+            glance.PatternVariant(location, _, "Error", [], True) ->
+              Ok(arm_finding("Error(..)", source, location))
             glance.PatternDiscard(location, _) if !matches_error ->
               Ok(arm_finding("The pattern _", source, location))
             _ -> Error(Nil)
